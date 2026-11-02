@@ -1,0 +1,49 @@
+"""
+图片落盘：按内容 md5 命名，幂等去重。
+
+设计决策（面试可讲）：
+  1. **按内容去重，不按文件名**：同一张图出现在两个文档/两页里只存一份，
+     磁盘只跟"不同图片的数量"成正比；换文档重跑入库也不会翻倍。
+  2. **原子写**：先写 .tmp 再 rename。入库是多线程/多进程常见的场景，
+     半截文件被读到会导致后续 VLM 描述/回显出错，且极难排查。
+  3. **只存路径不存 bytes**：metadata 里放相对路径，检索结果回显时
+     由 API 层按路径出图，避免把图片塞进向量库/内存。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class StoredImage:
+    rel_path: str   # 相对 data 根的路径，如 "images/3f2a...9c.png"
+    md5: str
+    is_new: bool    # 首次写入 True；已存在 False（幂等统计用）
+
+
+class ImageStore:
+    """把图片字节落盘到 <root>/<subdir>/<md5><suffix>。"""
+
+    def __init__(self, root: Path, subdir: str = "images") -> None:
+        self.root = Path(root)
+        self.subdir = subdir.strip("/")
+
+    def save(self, image_bytes: bytes, suffix: str = ".png") -> StoredImage:
+        if not suffix.startswith("."):
+            suffix = "." + suffix
+        md5 = hashlib.md5(image_bytes).hexdigest()
+        rel_path = f"{self.subdir}/{md5}{suffix}"
+        target = self.root / rel_path
+        if target.exists():
+            return StoredImage(rel_path=rel_path, md5=md5, is_new=False)
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # tmp 名带 pid：多进程入库时同 md5 会写同名 tmp，互相踩会导致 rename 到半截文件
+        tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+        tmp.write_bytes(image_bytes)
+        os.replace(tmp, target)  # 原子替换：rename 在同一文件系统上是原子的
+        return StoredImage(rel_path=rel_path, md5=md5, is_new=True)

@@ -1,0 +1,195 @@
+"""
+图编排：把节点串成 Corrective / Adaptive RAG 流程。
+
+流程（对应 docs/04 的图）：
+    route ──chitchat──> chitchat ──> END
+      └──clarify────> clarify ───> END
+      └──kb────────> rewrite ──> retrieve ──> grade
+                          ▲                      │
+                          │  不够用且未达上限 ────┘
+                          │                      └──够用/达上限──> generate ──> verify ──> END
+
+两个必须讲清楚的设计点：
+  - **循环必须有上限**：`max_rewrite` 控制改写重试次数。
+    自我纠正型 RAG 天然是循环图，没有上限就是"成本和延迟的出血点"。
+  - **降级优先于失败**：检索为空、模型超时、判定异常，都要走到"给用户一个说法"
+    而不是抛异常。RAG 系统的可用性比完美答案更重要。
+"""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Any
+
+from ragkit.graph.nodes import (
+    Deps,
+    node_chitchat,
+    node_clarify,
+    node_generate,
+    node_grade,
+    node_retrieve,
+    node_rewrite,
+    node_route,
+    node_verify,
+    node_wiki,
+)
+from ragkit.graph.state import RAGState, new_state
+from ragkit.logging_setup import get_logger
+
+log = get_logger("graph.builder")
+
+END = "__end__"
+
+
+# ============================================================
+# 条件边
+# ============================================================
+
+
+def route_next(state: dict[str, Any]) -> str:
+    """路由后的分支：闲聊/追问直连，其余先试 wiki 再走检索。"""
+    route = state.get("route") or "kb"
+    if route == "chitchat":
+        return "chitchat"
+    if route == "clarify":
+        return "clarify"
+    return "wiki"
+
+
+def wiki_next(state: dict[str, Any]) -> str:
+    """wiki 命中就结束（已由 wiki 节点填好答案），未命中回检索链路。"""
+    return END if state.get("wiki_hit") else "rewrite"
+
+
+def grade_next(state: dict[str, Any], max_rewrite: int = 2) -> str:
+    """检索质量评估后的分支：够用就生成，不够用且没到上限就改写重试。"""
+    if state.get("grounded"):
+        return "generate"
+    if int(state.get("rewrite_count", 0)) < max_rewrite:
+        log.info("检索结果不足，触发第 %d 次改写重试", state.get("rewrite_count", 0) + 1)
+        return "rewrite"
+    return "generate"          # 上限到了也要生成（生成节点会给出"未检索到"的兜底答复）
+
+
+def verify_next(state: dict[str, Any], max_retry: int = 1) -> str:
+    """幻觉校验后的分支：不通过且还有重试额度就重生成。"""
+    if state.get("grounded"):
+        return END
+    retries = int(state.get("generate_retry", 0))
+    if retries < max_retry:
+        return "generate"
+    return END
+
+
+# ============================================================
+# LangGraph 编译
+# ============================================================
+
+
+def build_graph(deps: Deps):
+    """编译 LangGraph 图；langgraph 不可用时回落到顺序执行器（保证可运行）。"""
+    try:
+        from langgraph.graph import END as LG_END
+        from langgraph.graph import StateGraph
+    except Exception as exc:  # noqa: BLE001
+        log.warning("langgraph 不可用，回落到顺序执行器: %s", exc)
+        return SimpleRunner(deps)
+
+    max_rewrite = deps.settings.graph.max_rewrite
+    max_retry = deps.settings.graph.max_generate_retry
+
+    # 必须用 TypedDict 作为 schema：
+    # 若传 dict，LangGraph 会把节点返回值当作"整个 state 覆盖"，
+    # 前一个节点写的字段会被后一个节点抹掉（典型症状：question 丢了、检索永远 0 命中）。
+    graph = StateGraph(RAGState)
+    graph.add_node("route", partial(node_route, deps=deps))
+    graph.add_node("rewrite", partial(node_rewrite, deps=deps))
+    graph.add_node("retrieve", partial(node_retrieve, deps=deps))
+    graph.add_node("grade", partial(node_grade, deps=deps))
+    graph.add_node("generate", partial(node_generate, deps=deps))
+    graph.add_node("verify", partial(node_verify, deps=deps))
+    graph.add_node("wiki", partial(node_wiki, deps=deps))
+    graph.add_node("chitchat", partial(node_chitchat, deps=deps))
+    graph.add_node("clarify", partial(node_clarify, deps=deps))
+
+    graph.set_entry_point("route")
+    graph.add_conditional_edges(
+        "route", route_next,
+        {"chitchat": "chitchat", "clarify": "clarify", "wiki": "wiki"},
+    )
+    graph.add_conditional_edges("wiki", wiki_next, {END: END, "rewrite": "rewrite"})
+    graph.add_edge("rewrite", "retrieve")
+    graph.add_edge("retrieve", "grade")
+    graph.add_conditional_edges(
+        "grade", partial(grade_next, max_rewrite=max_rewrite),
+        {"rewrite": "rewrite", "generate": "generate"},
+    )
+    graph.add_edge("generate", "verify")
+    graph.add_conditional_edges(
+        "verify", partial(verify_next, max_retry=max_retry),
+        {"generate": "generate", LG_END: LG_END},
+    )
+    graph.add_edge("chitchat", LG_END)
+    graph.add_edge("clarify", LG_END)
+
+    return graph.compile()
+
+
+# ============================================================
+# 回落执行器（无 langgraph 时也能跑完整流程）
+# ============================================================
+
+
+class SimpleRunner:
+    """顺序执行器：复现同样的控制流，不依赖 langgraph。
+
+    存在的意义：langgraph 是重依赖（装一次要拉一堆包），
+    CI 或精简环境里可能没有。有它就能保证"至少能跑通"。
+    """
+
+    def __init__(self, deps: Deps) -> None:
+        self.deps = deps
+
+    def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
+        state = dict(state)
+        max_rewrite = self.deps.settings.graph.max_rewrite
+        max_retry = self.deps.settings.graph.max_generate_retry
+
+        state.update(node_route(state, self.deps))
+        branch = route_next(state)
+        if branch == "chitchat":
+            state.update(node_chitchat(state, self.deps))
+            return state
+        if branch == "clarify":
+            state.update(node_clarify(state, self.deps))
+            return state
+
+        # wiki 直答（默认关闭；未命中直接继续原链路）
+        state.update(node_wiki(state, self.deps))
+        if state.get("wiki_hit"):
+            return state
+
+        for _ in range(max_rewrite + 1):
+            state.update(node_rewrite(state, self.deps))
+            state.update(node_retrieve(state, self.deps))
+            state.update(node_grade(state, self.deps))
+            if grade_next(state, max_rewrite) == "generate":
+                break
+
+        retries = 0
+        while True:
+            state.update(node_generate(state, self.deps))
+            state.update(node_verify(state, self.deps))
+            if state.get("grounded") or retries >= max_retry:
+                break
+            retries += 1
+            state["generate_retry"] = retries
+        return state
+
+
+def run(question: str, deps: Deps, *, session_id: str = "default",
+        kb_name: str | None = None, compiled=None) -> dict[str, Any]:
+    """一次问答的完整入口。"""
+    app = compiled or build_graph(deps)
+    state = dict(new_state(question, session_id=session_id, kb_name=kb_name))
+    return app.invoke(state)

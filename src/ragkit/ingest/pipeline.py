@@ -1,0 +1,169 @@
+"""
+入库流水线：目录 → 加载 → 切片 → 向量化 → 写入。
+
+工程要求（面试加分项）：
+  - **幂等**：重复跑不会翻倍（chunk_id 去重 + upsert）；
+  - **可观测**：返回统计信息（文件/切片/写库数、耗时）；
+  - **容错**：单个文件解析失败只跳过不中断；
+  - **可重建**：`recreate=True` 时删集合重建 —— 换 embedding 模型必须这样做，
+    因为向量维度/语义空间变了，旧向量全部失效。
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ragkit.embeddings import Embeddings
+from ragkit.ingest.chunker import Chunk, chunk_documents
+from ragkit.ingest.loader import LoadedDocument, load_directory
+from ragkit.logging_setup import get_logger
+from ragkit.retrieval.protocol import VectorStore
+
+# 只做类型标注引用：pipeline 不能在模块级 import pdf_loader ——
+# pdf_loader → ingest.loader → ingest/__init__ → ingest.pipeline 会成环
+if TYPE_CHECKING:
+    from ragkit.multimodal.pdf_loader import PdfLoader
+
+log = get_logger("ingest.pipeline")
+
+
+@dataclass
+class IngestStats:
+    """入库统计。"""
+
+    files: int = 0
+    sections: int = 0
+    chunks: int = 0
+    written: int = 0
+    skipped_files: int = 0
+    elapsed_ms: float = 0.0
+    collection: str = ""
+    embedded_dim: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "files": self.files,
+            "sections": self.sections,
+            "chunks": self.chunks,
+            "written": self.written,
+            "skipped_files": self.skipped_files,
+            "elapsed_ms": round(self.elapsed_ms, 1),
+            "collection": self.collection,
+            "embedded_dim": self.embedded_dim,
+        }
+
+
+class IngestPipeline:
+    """入库流水线。"""
+
+    def __init__(
+        self,
+        store: VectorStore,
+        embeddings: Embeddings,
+        *,
+        chunk_size: int = 800,
+        chunk_overlap: int = 120,
+        min_chunk_chars: int = 30,
+        batch_size: int = 32,
+        kb: str | None = None,
+        pdf_loader: PdfLoader | None = None,
+    ) -> None:
+        self.store = store
+        self.embeddings = embeddings
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
+        self.min_chunk_chars = min_chunk_chars
+        self.batch_size = batch_size
+        # kb 标签：多知识库隔离用（写进 metadata，检索时可按 kb 过滤）
+        self.kb = kb
+        # 多模态 PDF 解析器；None 时只处理 md/txt（PDF 计入 skipped_files）
+        self.pdf_loader = pdf_loader
+
+    # ---- 分阶段接口（便于单独测试与调参）----
+
+    def load(self, data_dir: Path) -> list[LoadedDocument]:
+        data_dir = Path(data_dir)
+        docs = load_directory(data_dir)
+        if self.pdf_loader is not None:
+            for pdf in sorted(data_dir.rglob("*.pdf")):
+                try:
+                    docs.append(self.pdf_loader.load(pdf))
+                except Exception as exc:  # noqa: BLE001 —— 单文件失败只跳过
+                    log.warning("PDF 解析失败，跳过 %s: %s", pdf.name, exc)
+        log.info("加载完成: %d 个文件, %d 个段落", len(docs), sum(d.section_count for d in docs))
+        return docs
+
+    def chunk(self, docs: Sequence[LoadedDocument]) -> list[Chunk]:
+        if self.kb:
+            for doc in docs:
+                for section in doc.sections:
+                    section.metadata["kb"] = self.kb
+        chunks = chunk_documents(
+            docs,
+            chunk_size=self.chunk_size,
+            chunk_overlap=self.chunk_overlap,
+            min_chunk_chars=self.min_chunk_chars,
+        )
+        log.info("切片完成: %d 个 chunk（平均 %.0f 字）",
+                 len(chunks), sum(len(c.text) for c in chunks) / (len(chunks) or 1))
+        return chunks
+
+    def embed(self, chunks: Sequence[Chunk]) -> list[list[float]]:
+        """批量向量化（带进度日志）。"""
+        texts = [c.text for c in chunks]
+        vectors: list[list[float]] = []
+        for i in range(0, len(texts), self.batch_size):
+            vectors.extend(self.embeddings.embed_documents(texts[i : i + self.batch_size]))
+            if (i // self.batch_size) % 5 == 0:
+                log.info("向量化进度: %d/%d", len(vectors), len(texts))
+        return vectors
+
+    def write(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> int:
+        written = 0
+        for i in range(0, len(chunks), self.batch_size):
+            written += self.store.upsert(
+                list(chunks[i : i + self.batch_size]), list(vectors[i : i + self.batch_size])
+            )
+        return written
+
+    # ---- 主入口 ----
+
+    def run(self, data_dir: Path, *, recreate: bool = False) -> IngestStats:
+        """跑完整流水线。
+
+        Args:
+            data_dir: 文档目录（递归扫描 .md/.txt）。
+            recreate: 是否删除重建集合（换 embedding 模型时必须为 True）。
+        """
+        started = time.perf_counter()
+        data_dir = Path(data_dir)
+        if not data_dir.exists():
+            raise FileNotFoundError(f"数据目录不存在: {data_dir}")
+
+        import os
+
+        file_count = sum(len(files) for _, _, files in os.walk(data_dir))
+
+        self.store.ensure_collection(dim=self.embeddings.dim, recreate=recreate)
+
+        docs = self.load(data_dir)
+        chunks = self.chunk(docs)
+        vectors = self.embed(chunks)
+        written = self.write(chunks, vectors)
+
+        stats = IngestStats(
+            files=len(docs),
+            sections=sum(d.section_count for d in docs),
+            chunks=len(chunks),
+            written=written,
+            skipped_files=max(0, file_count - len(docs)),
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            collection=getattr(self.store, "collection_name", "memory"),
+            embedded_dim=len(vectors[0]) if vectors else 0,
+        )
+        log.info("入库完成: %s", stats.to_dict())
+        return stats
