@@ -184,7 +184,8 @@ def build_ingest_pipeline(embeddings: Embeddings | None = None,
     from ragkit.multimodal.pdf_loader import PdfLoader
 
     ocr = build_ocr_client(settings)
-    image_store = ImageStore(root=settings.ingest.data_dir.parent / "data")
+    # 图片根目录 = data_dir 的父级（data/raw 的父级是 data），子目录 images/
+    image_store = ImageStore(root=settings.ingest.data_dir.parent)
     pdf_loader = PdfLoader(
         ocr, image_store=image_store, captioner=build_captioner(settings)
     )

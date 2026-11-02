@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import io
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from ragkit.ingest.loader import LoadedDocument, Section
 from ragkit.multimodal.captioner import Captioner
@@ -77,9 +77,12 @@ class PdfLoader:
                     blocks = self.ocr.parse_page(png, page_no)
                 if blocks:
                     # 只在真有 Picture 块时才渲染（省 CPU）；有 png 就复用
-                    renderer: Callable[[], bytes] = (
-                        (lambda p=page: self._render(p)) if png is None else (lambda: png)
-                    )
+                    # 默认参数绑定是为了把值钉死，防循环变量晚绑定（B023）
+                    renderer: Callable[[], bytes]
+                    if png is None:
+                        renderer = lambda p=page: self._render(p)  # noqa: E731
+                    else:
+                        renderer = lambda _png=png: _png  # noqa: E731
                     made = self._blocks_to_sections(blocks, renderer, page_no)
                     if made:
                         sections.extend(made)

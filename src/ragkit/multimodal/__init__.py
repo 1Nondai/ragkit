@@ -7,7 +7,13 @@
 
 from ragkit.multimodal.captioner import CachedCaptioner, Captioner, LlmCaptioner, NullCaptioner
 from ragkit.multimodal.image_store import ImageStore, StoredImage
-from ragkit.multimodal.ocr_client import DotsOcrClient, OcrBlock, OcrClient, RapidOcrClient, build_ocr
+from ragkit.multimodal.ocr_client import (
+    DotsOcrClient,
+    OcrBlock,
+    OcrClient,
+    RapidOcrClient,
+    build_ocr,
+)
 from ragkit.multimodal.pdf_loader import PdfLoader
 
 __all__ = [
