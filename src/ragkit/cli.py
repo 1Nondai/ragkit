@@ -37,6 +37,7 @@ def ingest() -> int:
     settings = get_settings()
     data_dir = Path(args.data_dir) if args.data_dir else settings.ingest.data_dir
     pipeline = build_ingest_pipeline(prefer_memory=args.memory, kb=args.kb)
+    # ensure_ascii=False：中文原样输出（默认会写成 \u4e2d 这种转义）
     print(json.dumps(pipeline.run(data_dir, recreate=args.recreate).to_dict(),
                      ensure_ascii=False, indent=2))
     return 0

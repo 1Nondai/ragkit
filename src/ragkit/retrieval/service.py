@@ -154,6 +154,7 @@ class RetrievalService:
         if len(queries) <= 1:
             return [self.search(q, **kwargs) for q in queries]
         workers = min(len(queries), 4)
+        # 线程池：pool.map 保持输入顺序并发执行；with 退出时自动等所有任务结束
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="recall") as pool:
             return list(pool.map(lambda q: self.search(q, **kwargs), queries))
 
@@ -165,6 +166,7 @@ class RetrievalService:
         filters: dict[str, object] | None = None,
     ) -> RetrievedContext:
         """图搜图：图片字节 → 图片向量 → 图向量路召回。
+        用法：ctx = service.search_image(png_bytes, top_k=3)；不支持时返回空 + degraded=True
 
         三处能力检查，任一不满足就降级返回空结果（不抛异常）：
         embedding 不支持图片 / 向量库没有图向量路 / 调用失败。

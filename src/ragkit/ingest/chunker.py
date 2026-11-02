@@ -108,6 +108,7 @@ def make_chunk_id(text: str, title: str = "", filename: str = "") -> str:
         只哈希正文会让它们互相覆盖，导致"某份文档的段落查不到"。
     """
     raw = f"{filename}|{title}|{_normalize_for_hash(text)}"
+    # hexdigest() 转十六进制字符串；截 32 位足够唯一，也比 40 位省空间
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32]
 
 

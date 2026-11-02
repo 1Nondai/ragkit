@@ -38,6 +38,7 @@ class EvalCase:
 
     def to_dict(self) -> dict[str, Any]:
         """序列化（写回 jsonl 时用）。"""
+        # dataclasses.asdict：递归转成普通 dict，可直接 json.dumps 写文件
         return asdict(self)
 
     @classmethod

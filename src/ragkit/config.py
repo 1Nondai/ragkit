@@ -34,6 +34,7 @@ class MilvusSettings(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore")
 
+    # Field(默认值, description=...)：pydantic 字段声明；ge/le 是范围校验，超了启动即报错
     uri: str = Field(
         default="http://127.0.0.1:19530",
         description="Milvus 地址；本地 docker compose 默认 19530。Milvus Lite 可填 './rag.db'",
@@ -54,6 +55,7 @@ class MilvusSettings(BaseSettings):
     dense_weight: float = Field(default=0.6, ge=0.0, le=1.0)
     sparse_weight: float = Field(default=0.4, ge=0.0, le=1.0)
 
+    # Literal 限定取值：写错在启动时就报错，不用等运行到那一步
     search_metric: Literal["IP", "COSINE", "L2"] = "IP"
     consistency_level: Literal["Strong", "Session", "Bounded", "Eventually"] = "Bounded"
     timeout: float = Field(default=20.0, description="单次搜索超时（秒）")
@@ -250,6 +252,7 @@ class Settings(BaseSettings):
     api: ApiSettings = ApiSettings()
 
 
+# lru_cache(maxsize=1)：这个函数整个进程只执行一次；测试里 cache_clear() 可强制重读
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """进程级单例。用 lru_cache 而不是模块级实例，测试里可以 clear_cache 后重载。"""

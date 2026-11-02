@@ -92,6 +92,7 @@ def create_app() -> FastAPI:
     from fastapi.staticfiles import StaticFiles
 
     images_dir = settings.ingest.data_dir.parent / "images"
+    # mount 把子应用挂到前缀：/images/abc.png 由 StaticFiles 直接从磁盘读出来返回
     app.mount("/images", StaticFiles(directory=str(images_dir), check_dir=False),
               name="images")
 
@@ -110,6 +111,7 @@ def create_app() -> FastAPI:
             config=redacted(),
         )
 
+    # 装饰器注册路由；dependencies=[Depends(...)] = 这个接口先过鉴权函数
     @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_api_key)])
     def chat(req: ChatRequest) -> ChatResponse:
         """完整问答入口：走图（路由→wiki→检索→生成→校验）。"""
@@ -120,6 +122,7 @@ def create_app() -> FastAPI:
                             session_id=req.session_id, kb_name=req.kb_name)
         except Exception as exc:  # noqa: BLE001
             log.exception("/chat 失败: %s", exc)
+            # from exc 保留异常链：响应只给一句话，完整堆栈留在日志
             raise HTTPException(status_code=503, detail=f"问答服务异常: {exc}") from exc
         return ChatResponse(**result)
 

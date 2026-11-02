@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+# BaseModel：pydantic 模型；请求体自动校验并转类型，响应也按它序列化
 class ChatRequest(BaseModel):
     """问答请求体：question 必填，session_id 用于多轮，kb_name 为空则自动路由。"""
     question: str = Field(..., min_length=1, max_length=2000, description="用户问题")
@@ -52,6 +53,7 @@ class ChatResponse(BaseModel):
 class SearchRequest(BaseModel):
     """检索请求体：只检索不生成（调试与前端自拼答案用）。"""
     question: str = Field(..., min_length=1, max_length=2000)
+    # ge=1, le=50：越界直接 422，不用手写 if 判断
     top_k: int | None = Field(default=None, ge=1, le=50)
 
 

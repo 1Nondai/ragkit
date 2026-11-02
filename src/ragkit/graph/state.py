@@ -17,6 +17,8 @@ from typing import Any, TypedDict
 MAX_REWRITE_ATTEMPTS = 3
 
 
+# TypedDict：给普通 dict 加类型标注（运行时还是 dict，不做校验）；
+# total=False = 这些字段都可以不出现
 class RAGState(TypedDict, total=False):
     """RAG 图的状态。所有字段都是可选的（节点按需读写）。"""
 

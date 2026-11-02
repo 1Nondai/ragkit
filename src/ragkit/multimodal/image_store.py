@@ -27,6 +27,8 @@ MAX_DATA_URL_BYTES = 8 * 1024 * 1024  # data URL 上限 8MB，超过直接不给
 def image_data_url(abs_path: Path, max_bytes: int = MAX_DATA_URL_BYTES) -> str | None:
     """把本地图片读成 data URL（给视觉模型用）。
 
+    用法：url = image_data_url(root / "images/a.png")  # 失败返回 None，调用方跳过这张图
+
     返回 None 的情况（调用方跳过这张图，而不是崩）：文件不存在 / 超上限 / 读失败。
     """
     path = Path(abs_path)
@@ -57,7 +59,10 @@ class ImageStore:
         self.subdir = subdir.strip("/")
 
     def save(self, image_bytes: bytes, suffix: str = ".png") -> StoredImage:
-        """按内容 md5 存盘；同内容重复写入返回 is_new=False。"""
+        """按内容 md5 存盘；同内容重复写入返回 is_new=False。
+
+        用法：info = store.save(png_bytes)  # info.rel_path 形如 "images/<md5>.png"
+        """
         if not suffix.startswith("."):
             suffix = "." + suffix
         md5 = hashlib.md5(image_bytes).hexdigest()
@@ -70,5 +75,6 @@ class ImageStore:
         # tmp 名带 pid：多进程入库时同 md5 会写同名 tmp，互相踩会导致 rename 到半截文件
         tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
         tmp.write_bytes(image_bytes)
+        # os.replace 是原子替换：别人要么读到旧文件、要么读到新文件，不会读到写了一半的图
         os.replace(tmp, target)  # 原子替换：rename 在同一文件系统上是原子的
         return StoredImage(rel_path=rel_path, md5=md5, is_new=True)

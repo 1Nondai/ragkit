@@ -63,6 +63,7 @@ def build_store(settings: Settings | None = None, *, prefer_memory: bool = False
     except Exception as exc:  # noqa: BLE001
         if m.strict:
             # 生产模式：宁可启动失败报警，也不悄悄用不落盘的内存库对外服务
+            # from exc 保留原始异常链（日志里能看到根因），否则只剩一句 RuntimeError
             raise RuntimeError(f"连接 Milvus 失败（strict 模式）: {m.uri} -> {exc}") from exc
         log.warning("连接 Milvus 失败（%s），回落到内存向量库: %s", m.uri, exc)
         from ragkit.retrieval.protocol import InMemoryStore
@@ -119,7 +120,10 @@ def reset_wiki() -> None:
 
 
 def build_deps(settings: Settings | None = None, *, prefer_memory: bool = False) -> Deps:
-    """装配完整依赖（脚本、API、测试统一走这里）。"""
+    """装配完整依赖（脚本、API、测试统一走这里）。
+
+    用法：deps = build_deps(prefer_memory=True)  # 进程内复用同一套实例
+    """
     settings = settings or get_settings()
     embeddings = build_embeddings()
     store = build_store(settings, prefer_memory=prefer_memory)

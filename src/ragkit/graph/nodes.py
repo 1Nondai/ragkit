@@ -46,6 +46,8 @@ log = get_logger("graph.nodes")
 # ============================================================
 
 
+# @dataclass 自动生成 __init__ / __repr__；field(default_factory=...) 用于可变默认值
+# （直接写 [] 会被所有实例共享，是经典坑）
 @dataclass
 class Deps:
     """节点依赖集合（一次构造，多处复用）。"""
@@ -89,6 +91,8 @@ class HistoryStore:
             del buf[: len(buf) - self.max_turns * 2]
 
 
+# @contextmanager 把生成器变成 with 语法：yield 之前是进入，finally 是退出；
+# 用法：with _timed(state, "retrieve"): ...  # 自动记录这段耗时
 @contextmanager
 def _timed(state: dict[str, Any], name: str):
     """记录节点耗时并写入 state['timings']（毫秒）。"""

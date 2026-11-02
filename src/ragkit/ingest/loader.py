@@ -145,6 +145,7 @@ def iter_files(data_dir: Path, suffixes: Iterable[str] | None = None) -> list[Pa
     data_dir = Path(data_dir)
     if not data_dir.exists():
         raise FileNotFoundError(f"数据目录不存在: {data_dir}")
+    # rglob("*") 递归遍历所有层级；sorted 让入库顺序稳定（同样数据每次跑结果一致）
     return sorted(p for p in data_dir.rglob("*") if p.is_file() and p.suffix.lower() in allow)
 
 

@@ -199,6 +199,7 @@ class RapidOcrClient:
         from PIL import Image  # 惰性
 
         try:
+            # PIL 只认"文件对象"：io.BytesIO 把 bytes 包成内存文件；convert("RGB") 统一三通道
             image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
             result, _elapse = self._get_engine()(image)
         except Exception as exc:  # noqa: BLE001

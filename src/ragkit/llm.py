@@ -16,6 +16,7 @@ logger = logging.getLogger("ragkit.llm")
 
 
 @runtime_checkable
+# 同 embeddings 的 Protocol：有 invoke / invoke_messages 就能当聊天模型用
 class ChatModel(Protocol):
     """聊天模型接口：invoke 收单字符串，invoke_messages 收多模态消息。"""
     name: str

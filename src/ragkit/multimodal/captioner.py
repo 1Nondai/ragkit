@@ -29,6 +29,7 @@ CAPTION_PROMPT = (
 
 
 @runtime_checkable
+# Protocol：任何带 describe(image_bytes, context) 的对象都能当描述器
 class Captioner(Protocol):
     """描述器接口：一张图 → 一句中文描述（拿不到就返回空串）。"""
     def describe(self, image_bytes: bytes, context: str = "") -> str: ...

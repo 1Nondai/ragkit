@@ -151,7 +151,11 @@ class WikiRouter:
         return scored
 
     def decide(self, query: str) -> WikiDecision:
-        """四道门依次判定，任一不过就降级到 RAG。"""
+        """四道门依次判定，任一不过就降级到 RAG。
+
+        用法：d = router.decide("Milvus 是什么")
+              d.hit / d.gate（被哪道门拦下）/ d.reason（人话原因）
+        """
         if not (query or "").strip():
             return WikiDecision(False, reason="空查询")
         if not self.pages:

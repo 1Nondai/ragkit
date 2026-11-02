@@ -23,6 +23,8 @@ from typing import Protocol, runtime_checkable
 
 
 @runtime_checkable
+# Protocol = 结构化类型：不用继承，方法齐了就算实现；
+# @runtime_checkable 让它可以被 isinstance 判断（不加会 RuntimeError）
 class Embeddings(Protocol):
     """最小接口：够用即可，不绑定任何具体 SDK。"""
 

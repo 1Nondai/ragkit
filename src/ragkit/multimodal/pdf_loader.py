@@ -62,7 +62,11 @@ class PdfLoader:
     def load(
         self, path: Path, *, blocks_cache: dict[int, list[OcrBlock]] | None = None
     ) -> LoadedDocument:
-        """解析整个 PDF；blocks_cache 可离线回放已解析的版面块。"""
+        """解析整个 PDF；blocks_cache 可离线回放已解析的版面块。
+
+    用法：doc = PdfLoader(ocr=None, image_store=store).load(Path("a.pdf"))
+          doc.sections  # 文本块 + 图片块（metadata 带 modality / image_path / page）
+    """
         import pymupdf as fitz  # 惰性导入（2.x 起官方名是 pymupdf，fitz 别名已弃用）
 
         path = Path(path)
@@ -102,6 +106,8 @@ class PdfLoader:
     # ---- 渲染与裁图 ----
 
     def _render(self, page) -> bytes:
+        # pymupdf 是 PyMuPDF 的官方包名（老写法 import fitz 已弃用）；
+        # 惰性导入：没装 PyMuPDF 也能 import 本模块，只有真解析 PDF 时才要求
         import pymupdf as fitz
 
         pix = page.get_pixmap(matrix=fitz.Matrix(self.dpi / 72, self.dpi / 72))
@@ -145,6 +151,7 @@ class PdfLoader:
 
         def flush_text() -> None:
             """把缓冲区里的正文块收成一个 Section（遇到标题/图片时调用）。"""
+            # nonlocal：在闭包里修改外层函数的变量（既不是全局，也不是本函数局部）
             nonlocal last_text
             text = "\n\n".join(b for b in buffer if b.strip()).strip()
             if text:
