@@ -16,6 +16,7 @@ import re
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ragkit.config import Settings, get_settings
@@ -32,8 +33,9 @@ from ragkit.graph.prompts import (
     format_history,
 )
 from ragkit.graph.router import HybridRouter
-from ragkit.llm import ChatModel, ExtractiveLLM
+from ragkit.llm import ChatModel, ExtractiveLLM, supports_vision
 from ragkit.logging_setup import get_logger
+from ragkit.multimodal.image_store import image_data_url
 from ragkit.retrieval.service import RetrievalService
 
 log = get_logger("graph.nodes")
@@ -59,6 +61,8 @@ class Deps:
     wiki_manager: Any = None
     # chunk_id → wiki 页面标题 的反向索引（惰性构建，避免每次请求都读盘）
     wiki_chunk_index: dict = field(default_factory=dict)
+    # 图片根目录（data 根）：生成节点要据此把 image_path 读成 data URL 塞给视觉模型
+    image_root: Path | None = None
 
     @property
     def offline(self) -> bool:
@@ -270,6 +274,9 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                     "source": hit.source,
                     "title": hit.title,
                     "metadata": hit.metadata,
+                    "modality": hit.modality,
+                    "image_path": hit.image_path,
+                    "page": hit.page,
                 }
                 seen[hit.chunk_id] = item
                 hits.append(item)
@@ -384,6 +391,44 @@ def _keyword_grounding(question: str, hits: list[dict[str, Any]]) -> float:
     return sum(1 for t in terms if t in union) / len(terms)
 
 
+def _vision_messages(
+    system_text: str,
+    user_text: str,
+    hits: list[dict[str, Any]],
+    image_root: Path | None,
+) -> list[dict] | None:
+    """把命中里的图片块转成 OpenAI 多模态消息。
+
+    返回 None 的情况（调用方回纯文本路径）：没配 image_root /
+    没有带 image_path 的命中 / 图片文件全部读不出来。
+    最多带 3 张图（按命中顺序），同一张图只带一次。
+    """
+    if not image_root:
+        return None
+    image_parts: list[dict] = []
+    seen: set[str] = set()
+    for h in hits[:3]:
+        rel = h.get("image_path") or ""
+        if not rel or rel in seen:
+            continue
+        data_url = image_data_url(Path(image_root) / rel)
+        if data_url is None:
+            continue
+        seen.add(rel)
+        image_parts.append({"type": "image_url", "image_url": {"url": data_url}})
+    if not image_parts:
+        return None
+    user_content: list[dict] = [{"type": "text", "text": user_text}]
+    user_content.append(
+        {"type": "text", "text": "附：以下图片来自检索命中的文档页，回答时结合图片内容。"}
+    )
+    user_content.extend(image_parts)
+    return [
+        {"role": "system", "content": system_text},
+        {"role": "user", "content": user_content},
+    ]
+
+
 def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
     """生成答案（带引用）。"""
     with _timed(state, "generate"):
@@ -401,13 +446,23 @@ def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             return updates
 
         max_words = deps.settings.llm.max_tokens // 2
+        system_text = ANSWER_SYSTEM.format(max_words=max_words)
+        user_text = ANSWER_USER.format(context=context, question=question)
+        prompt = build_messages(system_text, user_text)  # 单字符串，纯文本路径用
+        vision_messages = _vision_messages(
+            system_text, user_text, state.get("hits", []), deps.image_root
+        ) if supports_vision(deps.chat) else None
         try:
-            answer = deps.chat.invoke(
-                build_messages(
-                    ANSWER_SYSTEM.format(max_words=max_words),
-                    ANSWER_USER.format(context=context, question=question),
-                )
-            )
+            if vision_messages is not None:
+                try:
+                    answer = deps.chat.invoke_messages(vision_messages)
+                except Exception as exc:  # noqa: BLE001
+                    # 视觉调用失败（比如配的是纯文本模型）：降级回纯文本，
+                    # 宁可丢图也不能丢答案
+                    log.warning("视觉生成失败，降级纯文本: %s", exc)
+                    answer = deps.chat.invoke(prompt)
+            else:
+                answer = deps.chat.invoke(prompt)
         except Exception as exc:  # noqa: BLE001
             log.error("生成失败: %s", exc)
             answer = "抱歉，生成服务暂时不可用，请稍后重试。"
@@ -416,7 +471,8 @@ def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         updates["answer"] = (answer or "").strip()
         updates["citations"] = [
             {"source": h["source"], "title": h.get("wiki_title") or h["title"],
-             "chunk_id": h["chunk_id"], "score": h["score"]}
+             "chunk_id": h["chunk_id"], "score": h["score"],
+             "image_path": h.get("image_path", "")}
             for h in state.get("hits", [])[:5]
         ]
         if deps.history:

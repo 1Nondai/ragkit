@@ -12,10 +12,33 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("ragkit.multimodal.image_store")
+
+MAX_DATA_URL_BYTES = 8 * 1024 * 1024  # data URL 上限 8MB，超过直接不给图
+
+
+def image_data_url(abs_path: Path, max_bytes: int = MAX_DATA_URL_BYTES) -> str | None:
+    """把本地图片读成 data URL（给视觉模型用）。
+
+    返回 None 的情况（调用方跳过这张图，而不是崩）：文件不存在 / 超上限 / 读失败。
+    """
+    path = Path(abs_path)
+    try:
+        if not path.exists() or path.stat().st_size > max_bytes:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    suffix = path.suffix.lower().lstrip(".")
+    mime = "png" if suffix in ("", "png") else ("jpeg" if suffix in ("jpg", "jpeg") else suffix)
+    return f"data:image/{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
 @dataclass

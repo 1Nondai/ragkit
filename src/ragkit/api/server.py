@@ -82,6 +82,15 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # 图片静态路由：检索命中里带 image_path（如 images/3f2a.png）时，
+    # 前端直接 GET /images/3f2a.png 就能显示。目录可能还不存在（没跑过入库），
+    # check_dir=False 避免启动即崩，请求时 404。（starlette 1.x 参数名 check_dir）
+    from fastapi.staticfiles import StaticFiles
+
+    images_dir = settings.ingest.data_dir.parent / "images"
+    app.mount("/images", StaticFiles(directory=str(images_dir), check_dir=False),
+              name="images")
+
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         deps = get_deps()
@@ -116,6 +125,7 @@ def create_app() -> FastAPI:
             hits=[
                 {"chunk_id": h.chunk_id, "text": h.text[:500], "score": h.score,
                  "source": h.source, "title": h.title,
+                 "image_path": h.image_path,
                  "dense_score": h.dense_score, "sparse_score": h.sparse_score}
                 for h in ctx.hits
             ],

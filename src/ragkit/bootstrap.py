@@ -123,6 +123,7 @@ def build_deps(settings: Settings | None = None, *, prefer_memory: bool = False)
     deps = Deps(
         service=service, chat=chat, router=build_router(chat, settings),
         settings=settings, history=_HISTORY,
+        image_root=settings.ingest.data_dir.parent,
     )
     if settings.wiki.enabled:
         deps.wiki_manager, deps.wiki_router = build_wiki(settings)
@@ -207,7 +208,8 @@ def answer(question: str, deps: Deps | None = None, *, session_id: str = "defaul
         "answer": state.get("answer", ""),
         "citations": state.get("citations", []),
         "hits": [
-            {"source": h.get("source"), "title": h.get("title"), "score": h.get("score")}
+            {"source": h.get("source"), "title": h.get("title"), "score": h.get("score"),
+             "image_path": h.get("image_path", "")}
             for h in state.get("hits", [])[:10]
         ],
         "route": state.get("route", ""),

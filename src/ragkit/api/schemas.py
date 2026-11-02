@@ -24,12 +24,14 @@ class Citation(BaseModel):
     title: str = ""
     chunk_id: str = ""
     score: float = 0.0
+    image_path: str = ""
 
 
 class Hit(BaseModel):
     source: str = ""
     title: str = ""
     score: float = 0.0
+    image_path: str = ""
 
 
 class ChatResponse(BaseModel):

@@ -21,6 +21,20 @@ class ChatModel(Protocol):
 
     def invoke(self, prompt: str) -> str: ...
 
+    def invoke_messages(self, messages: list[dict]) -> str: ...
+
+
+def supports_vision(chat: object) -> bool:
+    """这个 chat 实现能不能吃多模态消息（图 + 文字）。
+
+    鸭子类型判定：有 invoke_messages 方法且不是离线抽取模型
+    （ExtractiveLLM 的 invoke_messages 会把图丢掉，所以不算）。
+    这样未来的新 provider 只要实现了 invoke_messages 就自动支持视觉。
+    """
+    return not isinstance(chat, ExtractiveLLM) and callable(
+        getattr(chat, "invoke_messages", None)
+    )
+
 
 class OpenAICompatChat:
     """OpenAI 兼容聊天接口（DeepSeek / 通义 / 智谱 / OpenAI 都可用）。"""
@@ -62,6 +76,13 @@ class OpenAICompatChat:
 
     def invoke(self, prompt: str) -> str:
         resp = self._ensure().invoke(prompt)
+        return getattr(resp, "content", str(resp))
+
+    def invoke_messages(self, messages: list[dict]) -> str:
+        """多模态消息调用：messages 是 OpenAI 格式（content 可为数组，
+        内含 image_url 块）。生成答案时命中图片块就走这条路。
+        """
+        resp = self._ensure().invoke(messages)
         return getattr(resp, "content", str(resp))
 
 
@@ -130,6 +151,19 @@ class ExtractiveLLM:
             "> 说明：当前为**离线兜底模式**，未连接大模型，"
             "以上为从检索上下文抽取的原文片段，非生成式答案。"
         )
+
+    def invoke_messages(self, messages: list[dict]) -> str:
+        """离线兜底的多模态调用：把消息里的文字抽出来，图片直接忽略。"""
+        parts: list[str] = []
+        for m in messages:
+            content = m.get("content", "")
+            if isinstance(content, str):
+                parts.append(content)
+            elif isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        parts.append(block.get("text", ""))
+        return self.invoke("\n".join(parts))
 
 
 def build_chat_model():
