@@ -62,7 +62,12 @@ class VectorStore(Protocol):
 
     def ensure_collection(self, dim: int, *, recreate: bool = False) -> None: ...
 
-    def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> int: ...
+    def upsert(
+        self,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[Sequence[float]],
+        image_vectors: Sequence[Sequence[float]] | None = None,
+    ) -> int: ...
 
     def search(
         self,
@@ -79,6 +84,19 @@ class VectorStore(Protocol):
     def count(self) -> int: ...
 
     def drop(self) -> None: ...
+
+
+@runtime_checkable
+class ImageVectorStore(Protocol):
+    """支持图片向量的向量库（图搜图）。不具备此能力的 store 直接跳过这一路。"""
+
+    def search_by_image(
+        self,
+        query_vector: Sequence[float],
+        top_k: int = 5,
+        *,
+        filters: dict[str, object] | None = None,
+    ) -> list[SearchHit]: ...
 
 
 # ============================================================
@@ -126,6 +144,7 @@ class InMemoryStore:
     def __init__(self) -> None:
         self._chunks: dict[str, Chunk] = {}
         self._vectors: dict[str, list[float]] = {}
+        self._img_vectors: dict[str, list[float]] = {}
         self._dim: int | None = None
 
     def ensure_collection(self, dim: int, *, recreate: bool = False) -> None:
@@ -133,12 +152,21 @@ class InMemoryStore:
             self.drop()
         self._dim = dim
 
-    def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> int:
+    def upsert(
+        self,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[Sequence[float]],
+        image_vectors: Sequence[Sequence[float]] | None = None,
+    ) -> int:
         if len(chunks) != len(vectors):
             raise ValueError("chunks 与 vectors 数量必须一致")
-        for chunk, vec in zip(chunks, vectors):
+        if image_vectors is not None and len(image_vectors) != len(chunks):
+            raise ValueError("image_vectors 与 chunks 数量必须一致")
+        for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
             self._chunks[chunk.chunk_id] = chunk
             self._vectors[chunk.chunk_id] = list(vec)
+            if image_vectors is not None and chunk.metadata.get("image_path"):
+                self._img_vectors[chunk.chunk_id] = list(image_vectors[i])
         return len(chunks)
 
     def count(self) -> int:
@@ -147,6 +175,37 @@ class InMemoryStore:
     def drop(self) -> None:
         self._chunks.clear()
         self._vectors.clear()
+        self._img_vectors.clear()
+
+    # ---- 图片向量（图搜图）----
+
+    def search_by_image(
+        self,
+        query_vector: Sequence[float],
+        top_k: int = 5,
+        *,
+        filters: dict[str, object] | None = None,
+    ) -> list[SearchHit]:
+        """单路（图向量余弦）召回：只对带图向量的块打分。"""
+        ranked: list[tuple[str, float]] = []
+        for cid, vec in self._img_vectors.items():
+            chunk = self._chunks.get(cid)
+            if chunk is None or not self._match_filters(chunk.metadata, filters):
+                continue
+            ranked.append((cid, _cosine(query_vector, vec)))
+        ranked.sort(key=lambda x: x[1], reverse=True)
+        return [
+            SearchHit(
+                chunk_id=cid,
+                text=self._chunks[cid].text,
+                score=score,
+                metadata=dict(self._chunks[cid].metadata),
+                dense_score=score,
+                sparse_score=0.0,
+                rank_fusion="image",
+            )
+            for cid, score in ranked[:top_k]
+        ]
 
     @staticmethod
     def _match_filters(metadata: dict[str, object], filters: dict[str, object] | None) -> bool:

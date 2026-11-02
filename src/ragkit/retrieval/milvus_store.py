@@ -37,6 +37,7 @@ FIELD_SPARSE = "sparse"
 FIELD_MODALITY = "modality"          # "text" | "image"
 FIELD_IMAGE_PATH = "image_path"      # 图片块的文件路径，文本块为 ""
 FIELD_PAGE = "page"                  # 页码（1 起），0 = 无页码
+FIELD_DENSE_IMG = "dense_img"        # 图片向量（图搜图一路，仅图片块有值）
 
 # 多模态字段接入后 schema 变了，旧集合必须重建（ensure_collection(recreate=True)）。
 # 理由见 ensure_collection 的 docstring：数据是可重建资产，不做半新半旧的迁移。
@@ -124,6 +125,7 @@ class MilvusStore:
         schema.add_field(FIELD_PAGE, DataType.INT32)
         schema.add_field(FIELD_SPARSE, DataType.SPARSE_FLOAT_VECTOR)
         schema.add_field(FIELD_DENSE, DataType.FLOAT_VECTOR, dim=dim)
+        schema.add_field(FIELD_DENSE_IMG, DataType.FLOAT_VECTOR, dim=dim)
 
         schema.add_function(
             Function(
@@ -147,26 +149,45 @@ class MilvusStore:
             metric_type=self.metric,
             params={"M": 16, "efConstruction": 200},
         )
+        index_params.add_index(
+            field_name=FIELD_DENSE_IMG,
+            index_type="HNSW",
+            metric_type=self.metric,
+            params={"M": 16, "efConstruction": 200},
+        )
         client.create_collection(
             collection_name=self.collection_name, schema=schema, index_params=index_params
         )
 
     # ---- 写入 ----
 
-    def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> int:
-        """批量写入。chunk_id 相同的新数据会覆盖旧的（幂等入库的基础）。"""
+    def upsert(
+        self,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[Sequence[float]],
+        image_vectors: Sequence[Sequence[float]] | None = None,
+    ) -> int:
+        """批量写入。chunk_id 相同的新数据会覆盖旧的（幂等入库的基础）。
+
+        image_vectors 与 chunks 对齐（文本块位置给 None）；Milvus 向量字段
+        不可空，没有图向量的块写零向量 —— 图片检索时靠 modality 过滤把它们排除。
+        """
         if len(chunks) != len(vectors):
             raise ValueError("chunks 与 vectors 长度不一致")
+        if image_vectors is not None and len(image_vectors) != len(chunks):
+            raise ValueError("image_vectors 与 chunks 长度不一致")
         if not chunks:
             return 0
 
         rows = []
-        for chunk, vec in zip(chunks, vectors):
+        for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
             meta = chunk.metadata
+            img_vec = (image_vectors[i] if image_vectors is not None else None)
             rows.append(
                 {
                     FIELD_TEXT: chunk.text,
                     FIELD_DENSE: list(vec),
+                    FIELD_DENSE_IMG: list(img_vec) if img_vec else [0.0] * len(vec),
                     "chunk_id": meta.get("chunk_id", ""),
                     "doc_id": meta.get("doc_id", ""),
                     "filename": str(meta.get("filename", "")),
@@ -245,6 +266,53 @@ class MilvusStore:
             sparse_ranked.append((cid, float(hit["distance"])))
 
         return _rrf_fuse(chunks_by_id, dense_ranked, sparse_ranked, top_k=top_k, rrf_k=rrf_k)
+
+    def search_by_image(
+        self,
+        query_vector: Sequence[float],
+        top_k: int = 5,
+        *,
+        filters: dict[str, object] | None = None,
+    ) -> list[SearchHit]:
+        """图搜图：在 dense_img 上做单路 ANN。
+
+        强制叠加 modality=="image" 过滤：文本块的 dense_img 是零向量，
+        不过滤的话它们会以 0 分混进候选。用户自定义过滤条件与之合并。
+        """
+        merged = dict(filters or {})
+        merged.setdefault(FIELD_MODALITY, "image")
+        expr = self._build_expr(merged)
+        client = self.client()
+        candidate_k = max(top_k * 4, 20)
+        res = client.search(
+            collection_name=self.collection_name,
+            data=[list(query_vector)],
+            anns_field=FIELD_DENSE_IMG,
+            limit=candidate_k,
+            search_params={"metric_type": self.metric, "params": {"ef": 64}},
+            output_fields=[
+                "chunk_id", "text", "filename", "title", "category", "source", "doc_id",
+                FIELD_MODALITY, FIELD_IMAGE_PATH, FIELD_PAGE,
+            ],
+            filter=expr,
+            consistency_level=self.consistency_level,
+        )
+        hits: list[SearchHit] = []
+        for raw in res[0] if res else []:
+            chunk = self._to_chunk(raw)
+            score = float(raw["distance"])
+            hits.append(
+                SearchHit(
+                    chunk_id=chunk.metadata["chunk_id"],
+                    text=chunk.text,
+                    score=score,
+                    metadata=chunk.metadata,
+                    dense_score=score,
+                    sparse_score=0.0,
+                    rank_fusion="image",
+                )
+            )
+        return hits[:top_k]
 
     @staticmethod
     def _to_chunk(hit) -> Chunk:

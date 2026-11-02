@@ -25,6 +25,7 @@ from ragkit.api.schemas import (
     HealthResponse,
     IngestRequest,
     IngestResponse,
+    SearchImageRequest,
     SearchRequest,
     SearchResponse,
 )
@@ -122,6 +123,30 @@ def create_app() -> FastAPI:
         ctx = get_deps().service.search(req.question, top_k=req.top_k)
         return SearchResponse(
             query=ctx.query,
+            hits=[
+                {"chunk_id": h.chunk_id, "text": h.text[:500], "score": h.score,
+                 "source": h.source, "title": h.title,
+                 "image_path": h.image_path,
+                 "dense_score": h.dense_score, "sparse_score": h.sparse_score}
+                for h in ctx.hits
+            ],
+            elapsed_ms=ctx.elapsed_ms,
+        )
+
+    @app.post("/search-image", response_model=SearchResponse,
+              dependencies=[Depends(require_api_key)])
+    def search_image(req: SearchImageRequest) -> SearchResponse:
+        """图搜图：给一张图，返回相关的图片块（及其 OCR 文字）。"""
+        import base64
+        import binascii
+
+        try:
+            image_bytes = base64.b64decode(req.image_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=422, detail="image_base64 不是合法的 base64") from None
+        ctx = get_deps().service.search_image(image_bytes, top_k=req.top_k)
+        return SearchResponse(
+            query="<image>",
             hits=[
                 {"chunk_id": h.chunk_id, "text": h.text[:500], "score": h.score,
                  "source": h.source, "title": h.title,

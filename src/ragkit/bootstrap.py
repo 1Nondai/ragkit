@@ -196,6 +196,7 @@ def build_ingest_pipeline(embeddings: Embeddings | None = None,
         chunk_size=settings.ingest.chunk_size, chunk_overlap=settings.ingest.chunk_overlap,
         min_chunk_chars=settings.ingest.min_chunk_chars, batch_size=settings.ingest.batch_size,
         kb=kb, pdf_loader=pdf_loader,
+        image_root=settings.ingest.data_dir.parent,
     )
 
 

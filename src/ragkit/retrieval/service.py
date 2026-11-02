@@ -153,3 +153,41 @@ class RetrievalService:
         workers = min(len(queries), 4)
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="recall") as pool:
             return list(pool.map(lambda q: self.search(q, **kwargs), queries))
+
+    def search_image(
+        self,
+        image_bytes: bytes,
+        top_k: int | None = None,
+        *,
+        filters: dict[str, object] | None = None,
+    ) -> RetrievedContext:
+        """图搜图：图片字节 → 图片向量 → 图向量路召回。
+
+        三处能力检查，任一不满足就降级返回空结果（不抛异常）：
+        embedding 不支持图片 / 向量库没有图向量路 / 调用失败。
+        """
+        k = top_k or self.top_k
+        started = time.perf_counter()
+        from ragkit.embeddings import ImageEmbeddings
+        from ragkit.retrieval.protocol import ImageVectorStore
+
+        if not isinstance(self.embeddings, ImageEmbeddings):
+            log.warning("当前 embedding 不支持图片输入，图搜图不可用")
+            return RetrievedContext(query="<image>", elapsed_ms=0.0, strategy="image",
+                                    degraded=True)
+        if not isinstance(self.store, ImageVectorStore):
+            log.warning("当前向量库不支持图片向量，图搜图不可用")
+            return RetrievedContext(query="<image>", elapsed_ms=0.0, strategy="image",
+                                    degraded=True)
+        try:
+            vec = self.embeddings.embed_image(image_bytes)
+            hits = self.store.search_by_image(vec, top_k=k, filters=filters)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("图搜图失败: %s", exc)
+            return RetrievedContext(query="<image>", elapsed_ms=0.0, strategy="image",
+                                    degraded=True)
+        return RetrievedContext(
+            query="<image>", hits=hits,
+            elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+            strategy="image",
+        )

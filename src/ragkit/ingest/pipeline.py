@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ragkit.embeddings import Embeddings
+from ragkit.embeddings import Embeddings, ImageEmbeddings
 from ragkit.ingest.chunker import Chunk, chunk_documents
 from ragkit.ingest.loader import LoadedDocument, load_directory
 from ragkit.logging_setup import get_logger
@@ -43,6 +43,7 @@ class IngestStats:
     elapsed_ms: float = 0.0
     collection: str = ""
     embedded_dim: int = 0
+    image_vectors: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -54,6 +55,7 @@ class IngestStats:
             "elapsed_ms": round(self.elapsed_ms, 1),
             "collection": self.collection,
             "embedded_dim": self.embedded_dim,
+            "image_vectors": self.image_vectors,
         }
 
 
@@ -71,6 +73,7 @@ class IngestPipeline:
         batch_size: int = 32,
         kb: str | None = None,
         pdf_loader: PdfLoader | None = None,
+        image_root: Path | None = None,
     ) -> None:
         self.store = store
         self.embeddings = embeddings
@@ -82,6 +85,8 @@ class IngestPipeline:
         self.kb = kb
         # 多模态 PDF 解析器；None 时只处理 md/txt（PDF 计入 skipped_files）
         self.pdf_loader = pdf_loader
+        # 图片根目录：入库时读图文件算图片向量（图搜图）；None 则跳过图片向量
+        self.image_root = Path(image_root) if image_root else None
 
     # ---- 分阶段接口（便于单独测试与调参）----
 
@@ -122,11 +127,42 @@ class IngestPipeline:
                 log.info("向量化进度: %d/%d", len(vectors), len(texts))
         return vectors
 
-    def write(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> int:
+    def _embed_images(self, chunks: Sequence[Chunk]) -> tuple[list[list[float] | None] | None, int]:
+        """给图片块算图片向量（与 chunks 对齐，文本块位置为 None）。
+
+        三个条件缺一就整体跳过：embedding 不支持图片 / 没配 image_root / 没有图片块。
+        单个图读失败只告警，不影响其他块与整条入库。
+        """
+        if not isinstance(self.embeddings, ImageEmbeddings) or self.image_root is None:
+            return None, 0
+        out: list[list[float] | None] = []
+        n = 0
+        for c in chunks:
+            vec: list[float] | None = None
+            rel = c.metadata.get("image_path") or ""
+            if rel:
+                try:
+                    data = (self.image_root / rel).read_bytes()
+                    vec = self.embeddings.embed_image(data)
+                    n += 1
+                except Exception as exc:  # noqa: BLE001 —— 单个图失败不影响入库
+                    log.warning("图片向量失败，跳过 %s: %s", rel, exc)
+            out.append(vec)
+        if n:
+            log.info("图片向量: %d 个", n)
+        return (out if n else None), n
+
+    def write(
+        self,
+        chunks: Sequence[Chunk],
+        vectors: Sequence[Sequence[float]],
+        image_vectors: Sequence[Sequence[float] | None] | None = None,
+    ) -> int:
         written = 0
         for i in range(0, len(chunks), self.batch_size):
             written += self.store.upsert(
-                list(chunks[i : i + self.batch_size]), list(vectors[i : i + self.batch_size])
+                list(chunks[i : i + self.batch_size]), list(vectors[i : i + self.batch_size]),
+                list(image_vectors[i : i + self.batch_size]) if image_vectors is not None else None,
             )
         return written
 
@@ -153,7 +189,8 @@ class IngestPipeline:
         docs = self.load(data_dir)
         chunks = self.chunk(docs)
         vectors = self.embed(chunks)
-        written = self.write(chunks, vectors)
+        image_vectors, n_image = self._embed_images(chunks)
+        written = self.write(chunks, vectors, image_vectors)
 
         stats = IngestStats(
             files=len(docs),
@@ -164,6 +201,7 @@ class IngestPipeline:
             elapsed_ms=(time.perf_counter() - started) * 1000,
             collection=getattr(self.store, "collection_name", "memory"),
             embedded_dim=len(vectors[0]) if vectors else 0,
+            image_vectors=n_image,
         )
         log.info("入库完成: %s", stats.to_dict())
         return stats

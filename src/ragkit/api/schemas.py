@@ -50,6 +50,13 @@ class SearchRequest(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=50)
 
 
+class SearchImageRequest(BaseModel):
+    """图搜图：image_base64 为纯 base64（不带 data: 前缀）。"""
+
+    image_base64: str = Field(..., min_length=1, description="图片的 base64 编码")
+    top_k: int | None = Field(default=None, ge=1, le=50)
+
+
 class SearchResponse(BaseModel):
     query: str
     hits: list[dict[str, Any]] = Field(default_factory=list)

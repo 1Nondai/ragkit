@@ -34,6 +34,17 @@ class Embeddings(Protocol):
     def embed_query(self, text: str) -> list[float]: ...
 
 
+@runtime_checkable
+class ImageEmbeddings(Protocol):
+    """支持图片输入的 embedding（图搜图/图搜文用）。
+
+    单独定义协议而不是塞进 Embeddings：绝大多数文本 embedding 模型
+    不支持图片输入，用 isinstance 判能力、不支持就跳过图片这一路。
+    """
+
+    def embed_image(self, image_bytes: bytes) -> list[float]: ...
+
+
 # ============================================================
 # 离线确定性实现：词袋哈希
 # ============================================================
@@ -95,6 +106,22 @@ class HashingEmbedding:
     def embed_query(self, text: str) -> list[float]:
         return self._embed_one(text)
 
+    def embed_image(self, image_bytes: bytes) -> list[float]:
+        """图片字节 → 确定性向量（哈希填充，**没有语义能力**）。
+
+        同样的图得到同样的向量，所以离线能验证"图搜图"的管道；
+        但两张语义相似、像素不同的图在它眼里毫不相关。
+        """
+        vec = [0.0] * self._dim
+        data = image_bytes or b""
+        for i in range(self._dim):
+            digest = hashlib.blake2b(data + i.to_bytes(4, "big"), digest_size=8).digest()
+            vec[i] = 1.0 if digest[-1] % 2 == 0 else -1.0
+        norm = math.sqrt(sum(v * v for v in vec))
+        if norm > 0:
+            vec = [v / norm for v in vec]
+        return vec
+
 
 # ============================================================
 # 在线实现：OpenAI 兼容接口
@@ -153,6 +180,51 @@ class OpenAICompatEmbedding:
         return self._ensure_client().embed_query(text)
 
 
+class DashScopeMultimodalEmbedding:
+    """阿里云多模态 embedding（multimodal-embedding-v1，图文对齐 1024 维）。
+
+    调用方式照官方文档（input 为 [{"image": ...}, {"text": ...}] 的列表），
+    但**本机没有阿里云 key，未对真实服务验证过**；离线测试只覆盖
+    "构造不炸 / 不支持时降级"这两层。接入真实 key 后第一件事：
+    用 20 张图跑一遍 Recall@5 确认调用形状与文档一致。
+    """
+
+    def __init__(self, model: str = "multimodal-embedding-v1", *,
+                 api_key: str | None = None, dim: int = 1024) -> None:
+        self.model = model
+        self.api_key = api_key
+        self._dim = dim
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        return [self._call([{"text": t}]) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._call([{"text": text}])
+
+    def embed_image(self, image_bytes: bytes) -> list[float]:
+        import base64
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        return self._call([{"image": b64}])
+
+    def _call(self, input_data: list[dict]) -> list[float]:
+        try:
+            from dashscope import TextEmbedding
+        except ImportError as exc:
+            raise RuntimeError("需要安装 dashscope：pip install dashscope") from exc
+        kwargs = {"model": self.model, "input": input_data}
+        if self.api_key:
+            kwargs["api_key"] = self.api_key
+        resp = TextEmbedding.call(**kwargs)
+        if resp.status_code != 200:
+            raise RuntimeError(f"multimodal embedding 失败: {resp.code} {resp.message}")
+        vec = resp.output["embeddings"][0]["embedding"]
+        return [float(v) for v in vec]
+
+
 def build_embeddings():
     """按配置构造 embedding（工厂方法，避免调用方关心具体类）。"""
     from ragkit.config import get_settings
@@ -168,4 +240,7 @@ def build_embeddings():
             model=s.model, base_url=s.base_url, api_key=s.api_key,
             dim=dim, batch_size=s.batch_size,
         )
+    if s.provider == "dashscope-mm":
+        return DashScopeMultimodalEmbedding(model=s.model, api_key=s.api_key,
+                                            dim=s.dim_override or 1024)
     raise ValueError(f"未知的 embedding provider: {s.provider}")

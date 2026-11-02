@@ -66,15 +66,17 @@ class EmbeddingSettings(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore")
 
-    provider: Literal["openai", "hashing"] = Field(
+    provider: Literal["openai", "hashing", "dashscope-mm"] = Field(
         default="hashing",
-        description="openai=调用 OpenAI 兼容接口；hashing=离线确定性向量（仅用于测试/演示）",
+        description="openai=OpenAI 兼容文本接口；hashing=离线确定性向量（仅测试/演示）；"
+                    "dashscope-mm=阿里云多模态 embedding（图文对齐）",
     )
     model: str = "text-embedding-3-small"
     base_url: str | None = None
     api_key: str | None = None
     batch_size: int = Field(default=32, ge=1)
     normalize: bool = True
+    dim_override: int | None = Field(default=None, description="dashscope-mm 用，默认 1024")
 
 
 class LlmSettings(BaseSettings):
