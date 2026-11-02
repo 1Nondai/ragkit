@@ -76,6 +76,26 @@ python scripts/serve.py                    # http://127.0.0.1:8099/docs
 
 ---
 
+## 3.5 多模态（PDF / 图片）
+
+ragkit 原生支持 PDF 与图片检索，全部可降级（没有 GPU、没有 Key 也能跑通流程）：
+
+| 环节 | 能力 | 配置 |
+| --- | --- | --- |
+| PDF 解析 | 拆页 → OCR 三档：`none`（只抽文本层）/ `rapidocr`（本地 CPU）/ `dots`（dots.ocr 版面解析，需 GPU 服务） | `RAG_OCR__PROVIDER` |
+| 图片块 | 版面里的图裁出落盘（md5 去重）→ VLM 生成中文描述（有缓存）→ 成为 `modality=image` 的块 | `RAG_CAPTION__*` |
+| 图搜图 | 图片向量单独一路（`dense_img` 字段）；`POST /search-image` 给 base64 图返回相关图片块 | `RAG_EMBEDDING__PROVIDER=dashscope-mm` |
+| 图文回答 | 命中图片块时把图塞给视觉模型（≤3 张、去重）；视觉调用失败自动降级纯文本 | 生成模型需支持视觉输入 |
+
+真实数据验收（18 页 Flink PDF + dots.ocr 预解析结果）：42 个 section（8 个图片块）、
+8 张图真实裁出落盘、坏页（模型输出烂 JSON）自动跳过并回落文本层、图搜图管道闭环。
+
+**诚实边界**：离线档（哈希 embedding）只能验证流程，中文语义命中质量差；
+`dashscope-mm` 调用形状按官方文档实现但未接真实 Key 验证过——接入后第一件事是用
+`data/eval/eval_set_multimodal.jsonl` 跑一遍 `ragkit-eval`（含 `image_gold` 图片命中率指标）。
+
+---
+
 ## 4. 命令行
 
 | 命令 | 作用 |

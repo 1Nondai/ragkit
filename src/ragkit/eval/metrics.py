@@ -58,6 +58,23 @@ def mrr_at_k(keywords: Sequence[str], retrieved_texts: Sequence[str]) -> float:
     return 0.0
 
 
+def image_hit_rate(gold_cases: list[bool], hits_lists: list[list[dict]]) -> float:
+    """图片命中率：image_gold=True 的题里，top-k 命中含图片块的比例。
+
+    hits_lists 每个元素是一道题的命中列表（dict，需带 modality 键），
+    与 gold_cases 一一对应。
+    """
+    total = 0
+    ok = 0
+    for gold, hits in zip(gold_cases, hits_lists):
+        if not gold:
+            continue
+        total += 1
+        if any(h.get("modality") == "image" for h in hits):
+            ok += 1
+    return ok / total if total else 0.0
+
+
 def answer_keyword_coverage(reference: str, answer: str) -> float:
     """答案对参考关键词的词面覆盖率。
 

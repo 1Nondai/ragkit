@@ -37,7 +37,11 @@ def run_retrieval_eval(
     top_k: int | None = None,
 ) -> EvalReport:
     """只评检索：不调模型，离线可跑。"""
+    from ragkit.eval.metrics import image_hit_rate
+
     report = EvalReport()
+    gold_flags: list[bool] = []
+    hits_lists: list[list[dict]] = []
     for case in cases:
         ctx = service.search(case.question, top_k=top_k)
         texts = [h.text for h in ctx.hits]
@@ -46,6 +50,8 @@ def run_retrieval_eval(
             if not any(kw.lower() in t.lower() for t in texts)
         ]
         hit = [kw for kw in case.expected_keywords if kw not in missing]
+        gold_flags.append(case.image_gold)
+        hits_lists.append([{"modality": h.modality} for h in ctx.hits])
 
         report.cases.append(
             CaseResult(
@@ -58,6 +64,10 @@ def run_retrieval_eval(
                 missed_keywords=missing,
             )
         )
+    img_rate = image_hit_rate(gold_flags, hits_lists)
+    if any(gold_flags):
+        log.info("图片命中率: %.2f (%s)", img_rate,
+                 f"{sum(gold_flags)} 道图 gold 题")
     log.info("检索评测完成: %s", report.aggregate())
     return report
 
