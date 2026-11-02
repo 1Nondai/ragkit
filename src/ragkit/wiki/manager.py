@@ -37,6 +37,7 @@ class WikiManager:
     # ---------------- 写 ----------------
 
     def ensure_dirs(self) -> None:
+        """建好 concepts/entities/comparisons/queries/drafts 五个目录。"""
         for name in WIKI_DIRS:
             (self.root / name).mkdir(parents=True, exist_ok=True)
 
@@ -70,6 +71,7 @@ class WikiManager:
         return {"pages": len(pages), "root": str(self.root)}
 
     def render_index(self, pages: Sequence[WikiPage] | None = None) -> str:
+        """生成 index.md（按类型分组的页面索引）。"""
         pages = list(pages if pages is not None else self.load())
         lines = [
             "# Wiki 索引",
@@ -92,6 +94,7 @@ class WikiManager:
         return "\n".join(lines)
 
     def render_schema(self) -> str:
+        """生成 SCHEMA.md（页面字段与编写规范，给人看的）。"""
         return (
             "# Wiki Schema\n\n"
             "## 域\n本项目的产品/技术知识库（由 RAG 语料编译）。\n\n"
@@ -108,6 +111,7 @@ class WikiManager:
         )
 
     def append_log(self, action: str, subject: str, detail: str = "") -> None:
+        """往 log.md 追加一行操作记录（谁在什么时候改了什么）。"""
         path = self.root / "log.md"
         if not path.exists():
             header = (
@@ -206,9 +210,11 @@ class WikiManager:
 
     @property
     def stats_path(self) -> Path:
+        """命中统计文件路径（.stats.json）。"""
         return self.root / _STATS_FILE
 
     def stats(self) -> dict[str, object]:
+        """读命中统计（文件不存在时返回空结构）。"""
         if not self.stats_path.exists():
             return {"total": 0, "hits": 0, "hit_rate": 0.0, "by_slug": {}}
         try:
@@ -306,4 +312,5 @@ def _similar(a: str, b: str) -> bool:
 
 
 def parse_wikilinks(text: str) -> list[str]:
+    """抽取页面正文里的 [[链接]]，用于建关系图。"""
     return re.findall(r"\[\[([^\]]+)\]\]", text or "")

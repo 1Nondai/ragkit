@@ -34,7 +34,7 @@ TEXT_CATEGORIES = {"Text", "Title", "Section-header", "List-item",
 # 表格/公式：文字照收（HTML/LaTeX 也是可检索文本），但 category 单独标注
 SPECIAL_CATEGORIES = {"Table", "Formula"}
 
-_TITLE_MAX_CHARS = 40  # 文本层标题启发式：首行不超过这个长度才算标题
+_TITLE_MAX_CHARS = 40  # 文本层标题启发式：首行不超过这个长度才算标题（长句当正文）
 
 
 class PdfLoader:
@@ -62,6 +62,7 @@ class PdfLoader:
     def load(
         self, path: Path, *, blocks_cache: dict[int, list[OcrBlock]] | None = None
     ) -> LoadedDocument:
+        """解析整个 PDF；blocks_cache 可离线回放已解析的版面块。"""
         import pymupdf as fitz  # 惰性导入（2.x 起官方名是 pymupdf，fitz 别名已弃用）
 
         path = Path(path)
@@ -143,6 +144,7 @@ class PdfLoader:
         last_text = ""  # 供图片描述当"周边上下文"用
 
         def flush_text() -> None:
+            """把缓冲区里的正文块收成一个 Section（遇到标题/图片时调用）。"""
             nonlocal last_text
             text = "\n\n".join(b for b in buffer if b.strip()).strip()
             if text:

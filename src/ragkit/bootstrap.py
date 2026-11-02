@@ -72,6 +72,7 @@ def build_store(settings: Settings | None = None, *, prefer_memory: bool = False
 
 def build_service(store: VectorStore, embeddings: Embeddings,
                   settings: Settings | None = None) -> RetrievalService:
+    """用配置里的 top_k / 候选倍数 / 阈值 / rrf_k 组装检索服务。"""
     settings = settings or get_settings()
     r = settings.retrieval
     return RetrievalService(
@@ -82,6 +83,7 @@ def build_service(store: VectorStore, embeddings: Embeddings,
 
 
 def build_router(chat, settings: Settings | None = None) -> HybridRouter:
+    """规则优先 + LLM 兜底的两级路由器（enable_llm 可关）。"""
     settings = settings or get_settings()
     return HybridRouter(
         keyword_router=KeywordRouter(),

@@ -38,6 +38,7 @@ class Section:
 
     @property
     def title(self) -> str:
+        """用 ' -> ' 连接标题路径，作为引用里显示的标题。"""
         return " -> ".join(self.title_path) if self.title_path else ""
 
     def is_empty(self) -> bool:

@@ -17,6 +17,7 @@ logger = logging.getLogger("ragkit.llm")
 
 @runtime_checkable
 class ChatModel(Protocol):
+    """聊天模型接口：invoke 收单字符串，invoke_messages 收多模态消息。"""
     name: str
 
     def invoke(self, prompt: str) -> str: ...
@@ -75,6 +76,7 @@ class OpenAICompatChat:
         return self._client
 
     def invoke(self, prompt: str) -> str:
+        """纯文本调用（大多数节点用这条）。"""
         resp = self._ensure().invoke(prompt)
         return getattr(resp, "content", str(resp))
 
@@ -122,6 +124,7 @@ class ExtractiveLLM:
     def invoke(self, prompt: str) -> str:
         # prompt 里约定用 [上下文] 与 [问题] 分段（见 graph/prompts.py）
         # 提示词里用【上下文】/【问题】分段（见 graph/prompts.py），这里按同样的标记切
+        """纯文本调用（大多数节点用这条）。"""
         context, question = prompt, ""
         for sep in ("【问题】", "[问题]"):
             if sep in prompt:

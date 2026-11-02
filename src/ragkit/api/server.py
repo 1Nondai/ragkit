@@ -34,6 +34,7 @@ from ragkit.logging_setup import get_logger
 
 log = get_logger("api")
 
+# 进程级缓存：lifespan 里装配一次，所有请求复用同一套依赖
 _STATE: dict[str, Any] = {}
 
 
@@ -57,6 +58,7 @@ async def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """启动时装配一次依赖并缓存；关闭时清理。"""
     settings = get_settings()
     from ragkit.bootstrap import build_deps
 
@@ -69,6 +71,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    """构造 FastAPI 应用：CORS、图片静态路由、四个接口。"""
     settings = get_settings()
     app = FastAPI(
         title="ragkit · 企业级 RAG 服务",
@@ -94,6 +97,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
+        """健康检查：库类型 + 文档数 + 脱敏配置（上线自检首选）。"""
         deps = get_deps()
         try:
             count = deps.service.store.count()
@@ -108,6 +112,7 @@ def create_app() -> FastAPI:
 
     @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_api_key)])
     def chat(req: ChatRequest) -> ChatResponse:
+        """完整问答入口：走图（路由→wiki→检索→生成→校验）。"""
         from ragkit.bootstrap import answer
 
         try:
@@ -120,6 +125,7 @@ def create_app() -> FastAPI:
 
     @app.post("/search", response_model=SearchResponse, dependencies=[Depends(require_api_key)])
     def search(req: SearchRequest) -> SearchResponse:
+        """只检索不生成：返回 top-k 命中及两路分数。"""
         ctx = get_deps().service.search(req.question, top_k=req.top_k)
         return SearchResponse(
             query=ctx.query,

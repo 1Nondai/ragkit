@@ -24,6 +24,7 @@ logger = logging.getLogger("ragkit.retrieval.rerank")
 
 @runtime_checkable
 class Reranker(Protocol):
+    """重排接口：输入候选与目标条数，输出重新排序后的列表。"""
     def rerank(self, query: str, hits: Sequence[SearchHit], top_n: int) -> list[SearchHit]: ...
 
 
@@ -31,6 +32,7 @@ class NoopReranker:
     """不做重排（默认）。保留原顺序，只截断。"""
 
     def rerank(self, query: str, hits: Sequence[SearchHit], top_n: int) -> list[SearchHit]:
+        """对候选重新排序并截断到 top_n。"""
         return list(hits)[:top_n]
 
 
@@ -58,6 +60,7 @@ class KeywordOverlapReranker:
         return {t for t in terms if t.strip()}
 
     def rerank(self, query: str, hits: Sequence[SearchHit], top_n: int) -> list[SearchHit]:
+        """对候选重新排序并截断到 top_n。"""
         q_terms = self._terms(query)
         scored = []
         for hit in hits:
@@ -103,6 +106,7 @@ class ApiReranker:
             return None
 
     def rerank(self, query: str, hits: Sequence[SearchHit], top_n: int) -> list[SearchHit]:
+        """对候选重新排序并截断到 top_n。"""
         hits = list(hits)
         scores = self._call(query, [h.text for h in hits])
         if scores is None or len(scores) != len(hits):

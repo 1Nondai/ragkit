@@ -22,6 +22,7 @@ def _bootstrap() -> None:
 
 
 def ingest() -> int:
+    """`ragkit-ingest`：入库命令（--recreate / --kb / --memory）。"""
     _bootstrap()
     from ragkit.bootstrap import build_ingest_pipeline
     from ragkit.config import get_settings
@@ -42,6 +43,7 @@ def ingest() -> int:
 
 
 def query() -> int:
+    """`ragkit-query`：单次问答（--json 打印 trace/timings/hits，排障首选）。"""
     _bootstrap()
     from ragkit.bootstrap import build_deps
     from ragkit.graph.graph import build_graph, run
@@ -65,6 +67,7 @@ def query() -> int:
 
 
 def eval() -> int:  # noqa: A001 - 命令行子命令名就是 eval
+    """`ragkit-eval`：跑评测集，产出 reports/eval_report.{md,json}。"""
     _bootstrap()
     from ragkit.bootstrap import build_deps
     from ragkit.eval.dataset import load_cases

@@ -46,6 +46,7 @@ class IngestStats:
     image_vectors: int = 0
 
     def to_dict(self) -> dict:
+        """转成可 JSON 序列化的统计（CLI / API 直接输出）。"""
         return {
             "files": self.files,
             "sections": self.sections,
@@ -91,6 +92,7 @@ class IngestPipeline:
     # ---- 分阶段接口（便于单独测试与调参）----
 
     def load(self, data_dir: Path) -> list[LoadedDocument]:
+        """加载 md/txt；配了 pdf_loader 时一并把 PDF 转成文档对象。"""
         data_dir = Path(data_dir)
         docs = load_directory(data_dir)
         if self.pdf_loader is not None:
@@ -103,6 +105,7 @@ class IngestPipeline:
         return docs
 
     def chunk(self, docs: Sequence[LoadedDocument]) -> list[Chunk]:
+        """切块（顺带把 kb 标签写进 section.metadata，随 chunk 透传）。"""
         if self.kb:
             for doc in docs:
                 for section in doc.sections:
@@ -121,6 +124,7 @@ class IngestPipeline:
         """批量向量化（带进度日志）。"""
         texts = [c.text for c in chunks]
         vectors: list[list[float]] = []
+        # 分批控制单次 embedding 请求体积（默认 32 条/批）
         for i in range(0, len(texts), self.batch_size):
             vectors.extend(self.embeddings.embed_documents(texts[i : i + self.batch_size]))
             if (i // self.batch_size) % 5 == 0:
@@ -158,6 +162,7 @@ class IngestPipeline:
         vectors: Sequence[Sequence[float]],
         image_vectors: Sequence[Sequence[float] | None] | None = None,
     ) -> int:
+        """分批写库（批大小受 embedding/写入两端限制）。"""
         written = 0
         for i in range(0, len(chunks), self.batch_size):
             written += self.store.upsert(

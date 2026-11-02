@@ -37,6 +37,7 @@ class Chunk:
 
     @property
     def chunk_id(self) -> str:
+        """本块的主键（内容指纹），幂等入库与 wiki 反查都靠它。"""
         return str(self.metadata.get("chunk_id", ""))
 
 

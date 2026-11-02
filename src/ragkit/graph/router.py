@@ -104,6 +104,7 @@ class LlmRouter:
         self.default_kb = default_kb
 
     def decide(self, question: str, history: list[str] | None = None) -> RouteDecision:
+        """返回路由结果；规则覆盖不到时交给 LLM，失败一律降级到 kb。"""
         from ragkit.graph.prompts import ROUTE_SYSTEM, ROUTE_USER, build_messages
 
         try:
@@ -139,6 +140,7 @@ class HybridRouter:
         self.enable_llm = enable_llm and llm_router is not None
 
     def decide(self, question: str, history: list[str] | None = None) -> RouteDecision:
+        """返回路由结果；规则覆盖不到时交给 LLM，失败一律降级到 kb。"""
         hit = self.keyword.decide(question)
         if hit is not None:
             log.info("规则路由命中: %s -> %s", hit.matched_rule, hit.route)

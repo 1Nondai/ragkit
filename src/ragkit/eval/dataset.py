@@ -37,10 +37,12 @@ class EvalCase:
     image_gold: bool = False  # True = 该题 gold 是图片块（top-k 里应出现 modality=image 的命中）
 
     def to_dict(self) -> dict[str, Any]:
+        """序列化（写回 jsonl 时用）。"""
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EvalCase:
+        """反序列化；缺字段用默认值兜底，旧评测集不用改。"""
         return cls(
             question=str(data.get("question", "")).strip(),
             expected_keywords=list(data.get("expected_keywords", []) or []),

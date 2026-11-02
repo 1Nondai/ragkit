@@ -86,6 +86,7 @@ class MilvusStore:
         return self._client
 
     def has_collection(self) -> bool:
+        """集合是否已存在（建库/重建前判断）。"""
         return self.collection_name in self.client().list_collections()
 
     # ---- 建集合 ----
@@ -224,7 +225,7 @@ class MilvusStore:
         """
         client = self.client()
         expr = self._build_expr(filters)
-        # 多召回候选（例如 top_k=5 时各取 20）
+        # 多召回 4 倍：某条只在单路排第 6，也还有机会进融合
         candidate_k = max(top_k * 4, 20)
         output_fields = [
             "chunk_id", "text", "filename", "title", "category", "source", "doc_id",
@@ -337,6 +338,7 @@ class MilvusStore:
             return ""
         parts = []
         for key, value in filters.items():
+            # 只支持等值过滤：字符串转义双引号，数字直接拼（拼接前已限定类型）
             if isinstance(value, str):
                 escaped = value.replace('"', '\\"')
                 parts.append(f'{key} == "{escaped}"')
@@ -347,6 +349,7 @@ class MilvusStore:
     # ---- 运维 ----
 
     def count(self) -> int:
+        """集合内实体数（/health 用）。"""
         if not self.has_collection():
             return 0
         res = self.client().query(
@@ -355,5 +358,6 @@ class MilvusStore:
         return int(res[0]["count(*)"]) if res else 0
 
     def drop(self) -> None:
+        """删除集合（重建或清理时用）。"""
         if self.has_collection():
             self.client().drop_collection(collection_name=self.collection_name)

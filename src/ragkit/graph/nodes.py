@@ -78,9 +78,11 @@ class HistoryStore:
         self.max_turns = max_turns
 
     def get(self, session_id: str) -> list[str]:
+        """取某个会话的历史（问题/答案交替存放）。"""
         return list(self._data.get(session_id, []))
 
     def append(self, session_id: str, question: str, answer: str) -> None:
+        """追加一轮问答，并按 max_turns 裁剪最旧的记录。"""
         buf = self._data.setdefault(session_id, [])
         buf.extend([question, answer])
         if len(buf) > self.max_turns * 2:
@@ -406,6 +408,7 @@ def _vision_messages(
     if not image_root:
         return None
     image_parts: list[dict] = []
+    # 同一页的多个块可能指向同一张图，去重后只带一次
     seen: set[str] = set()
     for h in hits[:3]:
         rel = h.get("image_path") or ""

@@ -30,10 +30,12 @@ class SearchHit:
 
     @property
     def source(self) -> str:
+        """来源文件名（引用标记用）。"""
         return str(self.metadata.get("filename") or self.metadata.get("source") or "")
 
     @property
     def title(self) -> str:
+        """标题路径（引用标记用）。"""
         return str(self.metadata.get("title") or "")
 
     @property
@@ -110,6 +112,7 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
+    # 余弦 = 点积 / (模长×模长)；任一向量为零时返回 0，避免除零
     return dot / (na * nb) if na and nb else 0.0
 
 
@@ -148,6 +151,7 @@ class InMemoryStore:
         self._dim: int | None = None
 
     def ensure_collection(self, dim: int, *, recreate: bool = False) -> None:
+        """确保集合存在；recreate=True 时先删后建。"""
         if recreate:
             self.drop()
         self._dim = dim
@@ -158,6 +162,7 @@ class InMemoryStore:
         vectors: Sequence[Sequence[float]],
         image_vectors: Sequence[Sequence[float]] | None = None,
     ) -> int:
+        """写入块与向量；chunk_id 相同即覆盖（幂等入库的基础）。"""
         if len(chunks) != len(vectors):
             raise ValueError("chunks 与 vectors 数量必须一致")
         if image_vectors is not None and len(image_vectors) != len(chunks):
@@ -170,9 +175,11 @@ class InMemoryStore:
         return len(chunks)
 
     def count(self) -> int:
+        """库内块数量。"""
         return len(self._chunks)
 
     def drop(self) -> None:
+        """清空数据。"""
         self._chunks.clear()
         self._vectors.clear()
         self._img_vectors.clear()
@@ -227,6 +234,7 @@ class InMemoryStore:
         dense_weight: float = 0.6,
         sparse_weight: float = 0.4,
     ) -> list[SearchHit]:
+        """单查询检索：文本两路融合 + 可选图片向量。"""
         dense_ranked: list[tuple[str, float]] = []
         sparse_ranked: list[tuple[str, float]] = []
 
@@ -264,6 +272,7 @@ def _rrf_fuse(
     sparse_scores = dict(sparse_ranked)
     fused: dict[str, float] = {}
 
+    # 名次从 1 开始：每个来源贡献 1/(k+rank)，两路都命中就叠加
     for rank, (cid, _score) in enumerate(dense_ranked, start=1):
         fused[cid] = fused.get(cid, 0.0) + 1.0 / (rrf_k + rank)
     for rank, (cid, _score) in enumerate(sparse_ranked, start=1):

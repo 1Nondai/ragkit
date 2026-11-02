@@ -34,6 +34,7 @@ class RetrievedContext:
 
     @property
     def hit_count(self) -> int:
+        """命中条数。"""
         return len(self.hits)
 
     def context_text(self, max_chars: int = 6000) -> str:
@@ -53,6 +54,7 @@ class RetrievedContext:
         return "\n\n".join(parts)
 
     def citations(self) -> list[dict[str, Any]]:
+        """按 (来源, 标题) 去重后的引用列表。"""
         out = []
         seen = set()
         for hit in self.hits:
@@ -128,6 +130,7 @@ class RetrievalService:
         if self.score_threshold > 0:
             hits = [h for h in hits if h.score >= self.score_threshold]
 
+        # 记录重排前顺序：日志里能对比“重排到底动了哪几条”
         before = [h.chunk_id for h in hits]
         hits = self.reranker.rerank(query, hits, top_n=k)
         degraded = bool(before) and not hits

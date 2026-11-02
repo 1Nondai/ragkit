@@ -38,6 +38,7 @@ from ragkit.logging_setup import get_logger
 
 log = get_logger("graph.builder")
 
+# 顺序执行器用它表示流程结束（与 langgraph 的 END 对齐）
 END = "__end__"
 
 
@@ -151,6 +152,7 @@ class SimpleRunner:
         self.deps = deps
 
     def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
+        """复现同一套控制流：路由 → wiki → 改写/检索循环 → 生成/校验循环。"""
         state = dict(state)
         max_rewrite = self.deps.settings.graph.max_rewrite
         max_retry = self.deps.settings.graph.max_generate_retry

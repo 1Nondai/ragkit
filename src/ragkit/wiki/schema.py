@@ -42,6 +42,7 @@ class WikiPage:
     # ---- 序列化 ----
 
     def to_markdown(self) -> str:
+        """渲染成带 front-matter 的 md 页面（落盘用）。"""
         fm = [
             "---",
             f"title: {self.title}",

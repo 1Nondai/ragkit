@@ -215,4 +215,5 @@ def _ensure_no_orphans(pages: list[WikiPage]) -> None:
 
 
 def compile_from_chunks(chunks: Iterable[Chunk], **kwargs) -> list[WikiPage]:
+    """把 chunk 按标题路径分组，重组成知识页并写盘。"""
     return compile_pages(list(chunks), **kwargs)

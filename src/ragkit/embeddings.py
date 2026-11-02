@@ -69,6 +69,7 @@ class HashingEmbedding:
 
     @property
     def dim(self) -> int:
+        """向量维度（建集合时必须与模型一致）。"""
         return self._dim
 
     @staticmethod
@@ -101,9 +102,11 @@ class HashingEmbedding:
         return vec
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """批量编码文档（入库用）。"""
         return [self._embed_one(t) for t in texts]
 
     def embed_query(self, text: str) -> list[float]:
+        """编码单条查询（检索用；与入库必须是同一个模型）。"""
         return self._embed_one(text)
 
     def embed_image(self, image_bytes: bytes) -> list[float]:
@@ -152,6 +155,7 @@ class OpenAICompatEmbedding:
 
     @property
     def dim(self) -> int:
+        """向量维度（建集合时必须与模型一致）。"""
         return self._dim
 
     def _ensure_client(self):
@@ -167,6 +171,7 @@ class OpenAICompatEmbedding:
         return self._client
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """批量编码文档（入库用）。"""
         client = self._ensure_client()
         out: list[list[float]] = []
         texts = list(texts)
@@ -177,6 +182,7 @@ class OpenAICompatEmbedding:
         return out
 
     def embed_query(self, text: str) -> list[float]:
+        """编码单条查询（检索用；与入库必须是同一个模型）。"""
         return self._ensure_client().embed_query(text)
 
 
@@ -197,15 +203,19 @@ class DashScopeMultimodalEmbedding:
 
     @property
     def dim(self) -> int:
+        """向量维度（建集合时必须与模型一致）。"""
         return self._dim
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """批量编码文档（入库用）。"""
         return [self._call([{"text": t}]) for t in texts]
 
     def embed_query(self, text: str) -> list[float]:
+        """编码单条查询（检索用；与入库必须是同一个模型）。"""
         return self._call([{"text": text}])
 
     def embed_image(self, image_bytes: bytes) -> list[float]:
+        """图片字节 → 向量（图搜图用；仅多模态模型支持）。"""
         import base64
         b64 = base64.b64encode(image_bytes).decode("ascii")
         return self._call([{"image": b64}])

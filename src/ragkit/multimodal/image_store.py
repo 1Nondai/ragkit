@@ -43,6 +43,7 @@ def image_data_url(abs_path: Path, max_bytes: int = MAX_DATA_URL_BYTES) -> str |
 
 @dataclass
 class StoredImage:
+    """落盘结果：相对路径 + md5 + 是否首次写入（统计用）。"""
     rel_path: str   # 相对 data 根的路径，如 "images/3f2a...9c.png"
     md5: str
     is_new: bool    # 首次写入 True；已存在 False（幂等统计用）
@@ -56,6 +57,7 @@ class ImageStore:
         self.subdir = subdir.strip("/")
 
     def save(self, image_bytes: bytes, suffix: str = ".png") -> StoredImage:
+        """按内容 md5 存盘；同内容重复写入返回 is_new=False。"""
         if not suffix.startswith("."):
             suffix = "." + suffix
         md5 = hashlib.md5(image_bytes).hexdigest()

@@ -30,6 +30,7 @@ CAPTION_PROMPT = (
 
 @runtime_checkable
 class Captioner(Protocol):
+    """描述器接口：一张图 → 一句中文描述（拿不到就返回空串）。"""
     def describe(self, image_bytes: bytes, context: str = "") -> str: ...
 
 
@@ -39,6 +40,7 @@ class NullCaptioner:
     name = "null"
 
     def describe(self, image_bytes: bytes, context: str = "") -> str:
+        """生成描述；失败返回空串，调用方继续走“只有 OCR 文字”的降级。"""
         return ""
 
 
@@ -79,6 +81,7 @@ class LlmCaptioner:
         ]
 
     def describe(self, image_bytes: bytes, context: str = "") -> str:
+        """生成描述；失败返回空串，调用方继续走“只有 OCR 文字”的降级。"""
         import httpx
 
         try:
@@ -121,6 +124,7 @@ class CachedCaptioner:
         return hashlib.md5(data).hexdigest()
 
     def describe(self, image_bytes: bytes, context: str = "") -> str:
+        """生成描述；失败返回空串，调用方继续走“只有 OCR 文字”的降级。"""
         key = self._md5(image_bytes)
         if key in self._mem:
             return self._mem[key]

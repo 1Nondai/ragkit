@@ -125,6 +125,7 @@ class CaseResult:
     route: str = ""
 
     def to_dict(self) -> dict:
+        """单题结果序列化。"""
         return {
             "question": self.question,
             "recall": round(self.recall, 4),
@@ -146,9 +147,11 @@ class EvalReport:
 
     @property
     def size(self) -> int:
+        """题目数量。"""
         return len(self.cases)
 
     def aggregate(self) -> dict[str, float]:
+        """汇总指标：各指标取算术平均，另给延迟的均值与 P95。"""
         if not self.cases:
             return {}
         n = len(self.cases)
@@ -164,10 +167,12 @@ class EvalReport:
         }
 
     def to_dict(self) -> dict:
+        """单题结果序列化。"""
         return {"summary": self.aggregate(),
                 "cases": [c.to_dict() for c in self.cases]}
 
     def to_markdown(self, title: str = "RAG 评测报告") -> str:
+        """渲染成 md 表格（写进 reports/ 用）。"""
         agg = self.aggregate()
         if not agg:
             return f"# {title}\n\n（无用例）\n"

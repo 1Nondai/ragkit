@@ -42,6 +42,7 @@ class WikiDecision:
     page: WikiPage | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """转成可打印/可日志的判断结果。"""
         return {
             "hit": self.hit, "slug": self.slug, "title": self.title,
             "score": round(self.score, 4), "coverage": round(self.coverage, 4),
@@ -143,6 +144,7 @@ class WikiRouter:
     # ---------------- 查询 ----------------
 
     def candidates(self, query: str) -> list[tuple[float, WikiPage]]:
+        """按相关度排序的候选页（score=0 的不进候选）。"""
         scored = [(score_page(p, query), p) for p in self.pages]
         scored = [item for item in scored if item[0] > 0]
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -220,4 +222,5 @@ class WikiHitStats:
 
     @property
     def hit_rate(self) -> float:
+        """批量评估时的命中率。"""
         return round(self.hits / self.total, 4) if self.total else 0.0

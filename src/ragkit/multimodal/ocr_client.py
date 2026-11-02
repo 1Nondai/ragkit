@@ -109,6 +109,7 @@ class DotsOcrClient:
         ]
 
     def parse_page(self, image_bytes: bytes, page: int) -> list[OcrBlock]:
+        """调 dots.ocr 解析一页；服务异常返回空列表（由上游回落文本层）。"""
         import httpx
 
         payload = {
@@ -192,6 +193,7 @@ class RapidOcrClient:
         return self._engine
 
     def parse_page(self, image_bytes: bytes, page: int) -> list[OcrBlock]:
+        """调 dots.ocr 解析一页；服务异常返回空列表（由上游回落文本层）。"""
         import io
 
         from PIL import Image  # 惰性
