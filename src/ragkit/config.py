@@ -44,8 +44,11 @@ class MilvusSettings(BaseSettings):
     database: str = "default"
 
     dense_dim: int = Field(default=1024, description="稠密向量维度，必须与所选 embedding 模型一致")
-    top_k: int = Field(default=5, ge=1, le=100, description="单路召回条数")
     rrf_k: int = Field(default=60, ge=1, description="RRF 平滑参数：越小越偏向高排名项")
+    strict: bool = Field(
+        default=False,
+        description="True=连不上 Milvus 直接启动失败；生产必须开，否则会悄悄落到内存库",
+    )
 
     # 混合检索权重（走 WeightedRanker 时生效；RRF 时忽略）
     dense_weight: float = Field(default=0.6, ge=0.0, le=1.0)
@@ -270,7 +273,7 @@ def redacted() -> dict:
         "env": s.env,
         "log_level": s.log_level,
         "milvus": {"uri": s.milvus.uri, "collection": s.milvus.collection,
-                   "top_k": s.milvus.top_k, "dense_dim": s.milvus.dense_dim},
+                   "dense_dim": s.milvus.dense_dim, "strict": s.milvus.strict},
         "embedding": {"provider": s.embedding.provider, "model": s.embedding.model},
         "llm": {"model": s.llm.model, "base_url": s.llm.base_url,
                 "api_key_set": bool(s.llm.api_key)},

@@ -180,7 +180,7 @@ def build_chat_model():
             base_url=s.base_url,
             api_key=s.api_key,
             temperature=s.temperature,
-            timeout=s.timeout_s,
+            timeout=s.timeout,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("LLM 初始化失败，回落到离线模型: %s", exc)

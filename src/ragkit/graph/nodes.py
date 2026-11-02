@@ -283,7 +283,7 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
 
         hits.sort(key=lambda x: x["score"], reverse=True)
         top_k = deps.settings.retrieval.top_k
-        hits = hits[: max(top_k, top_k)]
+        hits = hits[:top_k]
 
         # Wiki 作为"摘要层"：把命中挂到它所属的知识页上。
         # 这一步不改变检索结果，只让引用变得可读（"来自《索引类型》这页"比

@@ -61,6 +61,9 @@ def build_store(settings: Settings | None = None, *, prefer_memory: bool = False
         log.info("已连接 Milvus: %s / 集合 %s", m.uri, m.collection)
         return store
     except Exception as exc:  # noqa: BLE001
+        if m.strict:
+            # 生产模式：宁可启动失败报警，也不悄悄用不落盘的内存库对外服务
+            raise RuntimeError(f"连接 Milvus 失败（strict 模式）: {m.uri} -> {exc}") from exc
         log.warning("连接 Milvus 失败（%s），回落到内存向量库: %s", m.uri, exc)
         from ragkit.retrieval.protocol import InMemoryStore
 
@@ -158,8 +161,13 @@ def build_captioner(settings: Settings | None = None):
     if not api_key:
         log.info("未配置视觉模型 key，图片描述退化为不生成")
         return NullCaptioner()
+    model = s.model or settings.llm.model
+    if s.model is None and settings.llm.model == "deepseek-chat":
+        # deepseek-chat 不支持图片输入，复用它会每条都失败——提示但继续（失败有降级）
+        log.warning("caption.model 未单独配置，复用的是纯文本模型 %s，图片描述会失败；"
+                    "建议配置视觉模型名（RAG_CAPTION__MODEL）", model)
     inner = LlmCaptioner(
-        model=s.model or settings.llm.model,
+        model=model,
         base_url=s.base_url or settings.llm.base_url,
         api_key=api_key,
         max_chars=s.max_chars,
