@@ -20,9 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fastapi.testclient import TestClient
 
 from ragkit.config import IngestSettings, Settings
-from ragkit.embeddings import HashingEmbedding
-from ragkit.ingest.chunker import Chunk
-from ragkit.retrieval.protocol import InMemoryStore
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 200
 
