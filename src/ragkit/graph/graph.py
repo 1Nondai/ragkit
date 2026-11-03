@@ -39,6 +39,8 @@ from ragkit.logging_setup import get_logger
 log = get_logger("graph.builder")
 
 # 顺序执行器用它表示流程结束（与 langgraph 的 END 对齐）
+# 自己定一个结束标记：SimpleRunner 复用同一批条件边函数，
+# 不定义就没法和 langgraph 的 END 共用返回值
 END = "__end__"
 
 
@@ -66,6 +68,8 @@ def grade_next(state: dict[str, Any], max_rewrite: int = 2) -> str:
     """检索质量评估后的分支：够用就生成，不够用且没到上限就改写重试。"""
     if state.get("grounded"):
         return "generate"
+    # 用「已经改写几次」而不是「循环几圈」来控制：重生成用的是另一个计数器，
+    # 两个回环各自计数才不会互相干扰
     if int(state.get("rewrite_count", 0)) < max_rewrite:
         log.info("检索结果不足，触发第 %d 次改写重试", state.get("rewrite_count", 0) + 1)
         return "rewrite"
@@ -90,6 +94,7 @@ def verify_next(state: dict[str, Any], max_retry: int = 1) -> str:
 def build_graph(deps: Deps):
     """编译 LangGraph 图；langgraph 不可用时回落到顺序执行器（保证可运行）。"""
     try:
+        # 惰性导入放在函数里：没装 langgraph 的机器 import 本模块不会失败，只是 build 时回落
         from langgraph.graph import END as LG_END
         from langgraph.graph import StateGraph
     except Exception as exc:  # noqa: BLE001
@@ -103,6 +108,7 @@ def build_graph(deps: Deps):
     # 若传 dict，LangGraph 会把节点返回值当作"整个 state 覆盖"，
     # 前一个节点写的字段会被后一个节点抹掉（典型症状：question 丢了、检索永远 0 命中）。
     graph = StateGraph(RAGState)
+    # partial 先把 deps 固定住：LangGraph 只传 state，而节点签名是 (state, deps)
     graph.add_node("route", partial(node_route, deps=deps))
     graph.add_node("rewrite", partial(node_rewrite, deps=deps))
     graph.add_node("retrieve", partial(node_retrieve, deps=deps))
@@ -116,6 +122,8 @@ def build_graph(deps: Deps):
     graph.set_entry_point("route")
     graph.add_conditional_edges(
         "route", route_next,
+        # 这个映射必须覆盖分支函数所有可能返回值：漏一个 key 不会在编译期报错，
+        # 而是运行到那个分支时直接 KeyError
         {"chitchat": "chitchat", "clarify": "clarify", "wiki": "wiki"},
     )
     graph.add_conditional_edges("wiki", wiki_next, {END: END, "rewrite": "rewrite"})
@@ -153,6 +161,8 @@ class SimpleRunner:
 
     def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
         """复现同一套控制流：路由 → wiki → 改写/检索循环 → 生成/校验循环。"""
+        # 先拷一份：langgraph 不会就地改原 dict，回落执行器也必须保持这个语义，
+        # 否则调用方传进来的 state 会被悄悄改坏
         state = dict(state)
         max_rewrite = self.deps.settings.graph.max_rewrite
         max_retry = self.deps.settings.graph.max_generate_retry
@@ -171,6 +181,7 @@ class SimpleRunner:
         if state.get("wiki_hit"):
             return state
 
+        # +1 是因为第一次检索不算「重试」：要跑 1 次首查 + max_rewrite 次改写
         for _ in range(max_rewrite + 1):
             state.update(node_rewrite(state, self.deps))
             state.update(node_retrieve(state, self.deps))
@@ -178,6 +189,8 @@ class SimpleRunner:
             if grade_next(state, max_rewrite) == "generate":
                 break
 
+        # 局部再数一遍重试：verify 节点里的 generate_retry 是给条件边看的，
+        # 这里用独立变量，避免两处计数互相污染
         retries = 0
         while True:
             state.update(node_generate(state, self.deps))
@@ -196,6 +209,7 @@ def run(question: str, deps: Deps, *, session_id: str = "default",
     用法：state = run("Milvus 是什么", deps)
           state["answer"] / state["citations"] / state["timings"]
     """
+    # 允许传入已编译的图：API 里编译一次、所有请求复用，编译本身并不便宜
     app = compiled or build_graph(deps)
     state = dict(new_state(question, session_id=session_id, kb_name=kb_name))
     return app.invoke(state)

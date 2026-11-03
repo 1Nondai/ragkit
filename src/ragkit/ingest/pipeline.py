@@ -96,6 +96,7 @@ class IngestPipeline:
         data_dir = Path(data_dir)
         docs = load_directory(data_dir)
         if self.pdf_loader is not None:
+            # 排序再解析：入库顺序稳定，chunk_index 和日志才可复现
             for pdf in sorted(data_dir.rglob("*.pdf")):
                 try:
                     docs.append(self.pdf_loader.load(pdf))
@@ -109,6 +110,8 @@ class IngestPipeline:
         if self.kb:
             for doc in docs:
                 for section in doc.sections:
+                    # 写在 section 上而不是 chunk 上：chunker 会把 section.metadata 原样透传，
+                    # 一处赋值、该文档所有块都带上 kb
                     section.metadata["kb"] = self.kb
         chunks = chunk_documents(
             docs,
@@ -127,6 +130,7 @@ class IngestPipeline:
         # 分批控制单次 embedding 请求体积（默认 32 条/批）
         for i in range(0, len(texts), self.batch_size):
             vectors.extend(self.embeddings.embed_documents(texts[i : i + self.batch_size]))
+            # 每 5 批打一次进度：每批都打会把日志刷满，而不打的话大库入库像卡死
             if (i // self.batch_size) % 5 == 0:
                 log.info("向量化进度: %d/%d", len(vectors), len(texts))
         return vectors
@@ -137,6 +141,7 @@ class IngestPipeline:
         三个条件缺一就整体跳过：embedding 不支持图片 / 没配 image_root / 没有图片块。
         单个图读失败只告警，不影响其他块与整条入库。
         """
+        # 能力判断放在最前面：不满足就整段跳过，一点 IO 都不做
         if not isinstance(self.embeddings, ImageEmbeddings) or self.image_root is None:
             return None, 0
         out: list[list[float] | None] = []
@@ -151,9 +156,12 @@ class IngestPipeline:
                     n += 1
                 except Exception as exc:  # noqa: BLE001 —— 单个图失败不影响入库
                     log.warning("图片向量失败，跳过 %s: %s", rel, exc)
+            # 文本块必须补 None 占位：这个列表要和 chunks 严格一一对齐，
+            # 少一个元素就会让后面所有块的图向量错位
             out.append(vec)
         if n:
             log.info("图片向量: %d 个", n)
+        # 一张图都没成功就返回 None：让下游走「没有图向量」的分支，而不是写一堆零向量
         return (out if n else None), n
 
     def write(
@@ -167,6 +175,7 @@ class IngestPipeline:
         for i in range(0, len(chunks), self.batch_size):
             written += self.store.upsert(
                 list(chunks[i : i + self.batch_size]), list(vectors[i : i + self.batch_size]),
+                # 切片后再转 list：某些 store 实现会 len() 检查入参，View/生成器不可靠
                 list(image_vectors[i : i + self.batch_size]) if image_vectors is not None else None,
             )
         return written
@@ -187,8 +196,11 @@ class IngestPipeline:
 
         import os
 
+        # 用 os.walk 数「目录下所有文件」，而不是数白名单文件：
+        # 这样 skipped_files 才反映真实情况（.pdf/.png 没被处理也算 skip）
         file_count = sum(len(files) for _, _, files in os.walk(data_dir))
 
+        # 先建集合、再向量化：维度对不上要马上炸，别等花完 embedding 的钱才失败
         self.store.ensure_collection(dim=self.embeddings.dim, recreate=recreate)
 
         docs = self.load(data_dir)
@@ -202,9 +214,11 @@ class IngestPipeline:
             sections=sum(d.section_count for d in docs),
             chunks=len(chunks),
             written=written,
+            # max(0, ...) 兜底：PDF 解析可能一个文件产出 0 个 doc，理论上不会出现负数，但不能靠假设
             skipped_files=max(0, file_count - len(docs)),
             elapsed_ms=(time.perf_counter() - started) * 1000,
             collection=getattr(self.store, "collection_name", "memory"),
+            # 记录实际向量维度而不是配置值：一眼就能发现「模型真实维度和配置不一致」
             embedded_dim=len(vectors[0]) if vectors else 0,
             image_vectors=n_image,
         )

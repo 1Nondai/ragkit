@@ -32,6 +32,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 class MilvusSettings(BaseSettings):
     """向量库连接与集合配置。"""
 
+    # extra="ignore"：机器上残留的、本项目不认识的 RAG_* 变量直接忽略；
+    # 否则同事环境里一条旧配置就能让服务起不来
     model_config = SettingsConfigDict(extra="ignore")
 
     # Field(默认值, description=...)：pydantic 字段声明；ge/le 是范围校验，超了启动即报错
@@ -46,6 +48,8 @@ class MilvusSettings(BaseSettings):
 
     dense_dim: int = Field(default=1024, description="稠密向量维度，必须与所选 embedding 模型一致")
     rrf_k: int = Field(default=60, ge=1, description="RRF 平滑参数：越小越偏向高排名项")
+    # 默认 False 是为了"开箱能跑"，代价是地址写错会静默降级到内存库（数据看着正常但其实是空的）；
+    # 生产必须显式设成 True
     strict: bool = Field(
         default=False,
         description="True=连不上 Milvus 直接启动失败；生产必须开，否则会悄悄落到内存库",
@@ -56,7 +60,9 @@ class MilvusSettings(BaseSettings):
     sparse_weight: float = Field(default=0.4, ge=0.0, le=1.0)
 
     # Literal 限定取值：写错在启动时就报错，不用等运行到那一步
+    # 选 IP 不选 COSINE：向量在 embedding 里已经 L2 归一化，两者等价，而 IP 的索引计算更省
     search_metric: Literal["IP", "COSINE", "L2"] = "IP"
+    # Bounded：写完立刻能查到（本项目是单机写、读多），Strong 每次查询都要等同步，白花延迟
     consistency_level: Literal["Strong", "Session", "Bounded", "Eventually"] = "Bounded"
     timeout: float = Field(default=20.0, description="单次搜索超时（秒）")
 
@@ -71,6 +77,8 @@ class EmbeddingSettings(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore")
 
+    # 默认 hashing 而不是 openai：没配 key 的机器必须能启动。
+    # 宁可效果差，也不要在 import 阶段因为缺密钥直接崩
     provider: Literal["openai", "hashing", "dashscope-mm"] = Field(
         default="hashing",
         description="openai=OpenAI 兼容文本接口；hashing=离线确定性向量（仅测试/演示）；"
@@ -92,11 +100,13 @@ class LlmSettings(BaseSettings):
     base_url: str = "https://api.deepseek.com"
     api_key: str | None = None
     model: str = "deepseek-chat"
+    # 0.0 是刻意的：知识库问答要可复现、少幻觉；发散性在这里只有负收益
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=1)
     timeout: float = Field(default=60.0)
 
     # 摘要/判定用小模型更省钱；留空则复用主模型
+    # 判定类调用（路由/相关度评分/幻觉校验）输出只有"是/否"，用小模型就够；留空则复用主模型
     judge_model: str | None = None
 
 
@@ -234,6 +244,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", env_prefix="RAG_",
+        # 层级分隔用双下划线：字段名本身含单下划线（dense_dim、min_coverage），
+        # 用单下划线就分不清「这是层级还是字段名的一部分」（RAG_MILVUS__DENSE_DIM）
         env_nested_delimiter="__", extra="ignore",
     )
 
@@ -260,11 +272,14 @@ def get_settings() -> Settings:
 
 
 # 便捷常量：业务代码 `from ragkit.config import settings`
+# 模块级常量方便 `from ragkit.config import settings`；代价是 import 时就固化了，
+# 测试里改完环境变量必须调 reload_settings() 才生效
 settings = get_settings()
 
 
 def reload_settings() -> Settings:
     """重新读取配置（测试与热加载用）。"""
+    # lru_cache 不清掉，改环境变量毫无作用：pydantic 只在构造对象那一刻读环境
     get_settings.cache_clear()
     return get_settings()
 
@@ -279,6 +294,7 @@ def redacted() -> dict:
                    "dense_dim": s.milvus.dense_dim, "strict": s.milvus.strict},
         "embedding": {"provider": s.embedding.provider, "model": s.embedding.model},
         "llm": {"model": s.llm.model, "base_url": s.llm.base_url,
+                # 只输出「配没配」，绝不输出 key 本身：这个 dict 会进日志和 /health，要能直接贴进 issue
                 "api_key_set": bool(s.llm.api_key)},
         "ingest": {"chunk_size": s.ingest.chunk_size, "overlap": s.ingest.chunk_overlap},
         "ocr": {"provider": s.ocr.provider, "dots_model": s.ocr.dots_model},
@@ -294,5 +310,6 @@ def redacted() -> dict:
 def _env_override_demo() -> None:  # pragma: no cover - 手工排查用
     """打印当前生效的环境变量（排查'我明明配了却不生效'）。"""
     for k, v in sorted(os.environ.items()):
+        # 只打本项目的变量：整机环境变量里有别人的密钥、token，全打出来等于泄露
         if k.startswith("RAG_"):
             print(f"{k}={v}")

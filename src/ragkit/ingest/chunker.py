@@ -33,6 +33,8 @@ class Chunk:
     """最小检索单元。"""
 
     text: str
+    # 元数据用普通 dict 而不是再建一个 dataclass：Milvus 只存 key-value，
+    # 而且每个阶段（loader→pdf_loader→pipeline）都会往里加字段，dict 改动最小
     metadata: dict[str, object] = field(default_factory=dict)
 
     @property
@@ -54,6 +56,8 @@ def _split_once(text: str, size: int, overlap: int) -> list[str]:
             merged = [p + keep for p in parts[:-1]] + [parts[-1]] if keep else parts
             return [p for p in merged if p.strip()]
     # 没有任何分隔符：按长度滑窗
+    # overlap 的实现方式就是这个步长：每次前进 size-overlap 个字符，相邻窗口天然共享尾巴
+    # max(1, ...) 防 size<=overlap 时步长为 0 变成死循环
     step = max(1, size - overlap)
     return [text[i : i + size] for i in range(0, len(text), step)]
 
@@ -61,6 +65,7 @@ def _split_once(text: str, size: int, overlap: int) -> list[str]:
 def recursive_split(text: str, size: int, overlap: int) -> list[str]:
     """递归切分：大块 → 小块，直到每块都 <= size。"""
     if len(text) <= size:
+        # 空串返回 [] 而不是 [""]：空块一旦进库，检索会命中一条空文本，且白占一个 top_k 名额
         return [text.strip()] if text.strip() else []
 
     pieces = _split_once(text, size, overlap)
@@ -71,6 +76,8 @@ def recursive_split(text: str, size: int, overlap: int) -> list[str]:
                 out.append(piece.strip())
         else:
             out.extend(recursive_split(piece, size, overlap))
+    # 先把大块切细、再把相邻小块拼回去：只切不拼会得到一堆几十字的碎片，
+    # 语义密度太低，embedding 基本抓不住主题
     return _merge_with_overlap(out, size, overlap)
 
 
@@ -85,11 +92,14 @@ def _merge_with_overlap(pieces: Sequence[str], size: int, overlap: int) -> list[
 
     merged: list[str] = []
     for piece in pieces:
+        # 只在"拼完不超过 size"时才合并：超过就不拼，否则会切出超长块把 embedding 截断
         if merged and len(merged[-1]) + len(piece) <= size:
             merged[-1] = merged[-1] + " " + piece
         else:
             if merged:
+                # 回带上一块的尾部 overlap 个字符：句子被切开时，下一块开头才有上文
                 tail = merged[-1][-overlap:]
+                # 如果本块开头本来就和尾巴重合（递归切分常见），再加一次就重复了
                 piece = tail + piece if not piece.startswith(tail) else piece
             merged.append(piece)
     return merged
@@ -124,6 +134,7 @@ def chunk_sections(
     for idx, section in enumerate(doc.sections):
         title = section.title
         pieces = recursive_split(section.text, chunk_size, chunk_overlap)
+        # 在循环外算一次：一个 section 的所有 piece 模态相同，没必要每块都查 dict
         is_image = section.metadata.get("modality") == "image"
         for order, piece in enumerate(pieces):
             text = piece.strip()
@@ -138,6 +149,8 @@ def chunk_sections(
                         # 都由上游（pipeline / pdf_loader）写在这里，必须透传
                         **section.metadata,
                         "chunk_id": make_chunk_id(text, title, doc.filename),
+                        # doc_id 用文件路径算、不用内容算：同一个文件改了几段，仍算"同一个文档的新版本"，
+                        # 用内容算则一改就换 id，没法回答"这个文档现在还有哪些块"
                         "doc_id": hashlib.sha1(doc.source.encode("utf-8")).hexdigest()[:16],
                         "source": doc.source,
                         "filename": doc.filename,
@@ -145,8 +158,11 @@ def chunk_sections(
                         "title": title,
                         "category": section.metadata.get("category", "content"),
                         "section_index": idx,
+                        # 全局连续序号（跨 section 累加）：引用编号、排序、排障定位都用它
                         "chunk_index": len(chunks),
+                        # 本 section 内的第几块：同一标题被切碎时，用它还原原始顺序
                         "order": order,
+                        # 存字符数：评测时按长度看"召回的是长块还是碎片"，不用每次都重算
                         "chars": len(text),
                         "modality": section.metadata.get("modality", "text"),
                         "image_path": section.metadata.get("image_path", ""),
@@ -169,9 +185,11 @@ def chunk_documents(
             doc, chunk_size=chunk_size, chunk_overlap=chunk_overlap,
             min_chunk_chars=min_chunk_chars,
         ):
+            # 同一批文档里可能有完全相同的块（目录页和正文重复、多份文档共用一段），只留第一份
             if chunk.chunk_id in seen:
                 continue
             seen.add(chunk.chunk_id)
+            # 去重之后再重排序号，否则跳过的块会在 chunk_index 上留下空洞
             chunk.metadata["chunk_index"] = len(out)
             out.append(chunk)
     return out

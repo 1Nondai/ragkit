@@ -69,6 +69,8 @@ class Deps:
     @property
     def offline(self) -> bool:
         """离线模式（无真实生成能力）时，跳过所有模型判定，走确定性逻辑。"""
+        # 用「chat 是不是离线实现」判断整个系统是否离线：只有这一个判断点，
+        # 避免每个节点各看各的配置、各自判断不一致
         return isinstance(self.chat, ExtractiveLLM)
 
 
@@ -88,6 +90,7 @@ class HistoryStore:
         buf = self._data.setdefault(session_id, [])
         buf.extend([question, answer])
         if len(buf) > self.max_turns * 2:
+            # 一把裁到上限，而不是每轮 pop 一条：切片删除一次 O(n)，边加边删更慢也更容易写错
             del buf[: len(buf) - self.max_turns * 2]
 
 
@@ -96,11 +99,13 @@ class HistoryStore:
 @contextmanager
 def _timed(state: dict[str, Any], name: str):
     """记录节点耗时并写入 state['timings']（毫秒）。"""
+    # perf_counter 单调递增，不受系统改时钟、NTP 校时影响；time.time() 会因此算出负数耗时
     started = time.perf_counter()
     try:
         yield
     finally:
         elapsed = (time.perf_counter() - started) * 1000
+        # 写在 finally 里：节点抛异常时这段耗时也要留下，否则排障时看不出哪一步慢、哪一步炸
         state.setdefault("timings", {})[name] = round(elapsed, 2)
         state.setdefault("trace", []).append(name)
 
@@ -163,6 +168,7 @@ def node_wiki(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         if deps.wiki_manager is not None:
             try:
                 deps.wiki_manager.record_query(decision.hit, decision.slug)
+            # 统计是旁路：失败只记 debug，既不能用 warning 刷日志，更不能中断回答
             except Exception as exc:  # noqa: BLE001 - 统计失败不影响回答
                 log.debug("wiki 命中统计写入失败: %s", exc)
 
@@ -295,16 +301,19 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         # 这一步不改变检索结果，只让引用变得可读（"来自《索引类型》这页"比
         # "来自 overview.md 的第 3 段"更像知识，也方便前端跳到整页）。
         if deps.wiki_manager is not None and getattr(deps.settings.wiki, "enabled", False):
+            # 惰性构建反查索引：第一次用到才读盘；用空 dict 当「还没建」的标记，省掉一个额外的布尔位
             if not deps.wiki_chunk_index:
                 try:
                     deps.wiki_chunk_index.update(deps.wiki_manager.chunk_page_index())
                 except Exception as exc:  # noqa: BLE001 - 增强层失败不影响检索
                     log.debug("wiki 反查索引构建失败: %s", exc)
             for item in hits:
+                # 只挂标题、不动结果：让引用可读（来自《索引类型》），但不影响召回排序
                 item["wiki_title"] = deps.wiki_chunk_index.get(item["chunk_id"], "")
 
         context = "\n\n".join(
             f"[{i}] 来源: {h['source']}{(' · ' + h['title']) if h['title'] else ''}\n{h['text']}"
+            # 编号从 1 开始且与 hits 顺序一致：模型正文里写 [2] 时，前端才对应得上 citations[1]
             for i, h in enumerate(hits, start=1)
         )
         log.info("检索完成: %d 条命中（查询数=%d）", len(hits), len(queries))
@@ -331,6 +340,7 @@ def node_grade(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         updates: dict[str, Any] = {"trace": state.get("trace", []),
                                    "timings": state.get("timings", {})}
 
+        # 没命中就直接判「无依据」：这里是最便宜的判断点，不必再花一次模型调用
         if not hits:
             updates["grounded"] = False
             updates["confidence"] = 0.0
@@ -345,6 +355,7 @@ def node_grade(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
 
         # 模型判定：只判前 3 条（成本可控）
         yes = 0
+        # 只判前 3 条：判定成本是「每条一次模型调用」，而 top3 之外的命中几乎进不了答案
         for hit in hits[:3]:
             try:
                 raw = deps.chat.invoke(
@@ -352,10 +363,12 @@ def node_grade(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                                    GRADE_USER.format(document=hit["text"][:1500],
                                                      question=question))
                 )
+                # 只看有没有 yes，不解析 JSON：模型经常在 yes 后面补一句理由，包含判断比结构解析稳
                 if "yes" in (raw or "").lower():
                     yes += 1
             except Exception as exc:  # noqa: BLE001
                 log.warning("相关性判定失败: %s", exc)
+        # 除以实际判定的条数而不是固定 3：命中只有 2 条时除以 3 会人为压低置信度
         ratio = yes / min(3, len(hits))
         updates["confidence"] = round(ratio, 3)
         updates["grounded"] = ratio >= deps.settings.graph.min_grounded_score
@@ -377,6 +390,7 @@ def _content_terms(text: str) -> set:
         text[i:i + 2]
         for i in range(len(text or "") - 1)
         if all("\u4e00" <= c <= "\u9fff" for c in text[i:i + 2])
+        # 双字里只要有一个是虚词就丢掉：这样「是的」「么呢」这类组合不会混进内容词
         and not (text[i] in _STOP_CHARS or text[i + 1] in _STOP_CHARS)
     }
     return terms
@@ -393,6 +407,7 @@ def _keyword_grounding(question: str, hits: list[dict[str, Any]]) -> float:
         # 问句里没有任何内容词（全是虚词），无法判断依据性 —— 按"没有依据"处理，
         # 让流程走到"未检索到/请补充说明"，也好过凭空给一段答案
         return 0.0
+    # 用 top3 的合集而不是单条最高分：一个问题常横跨多段，要判的是「这些片段合起来够不够」
     union = " ".join((h.get("text") or "") for h in hits[:3]).lower()
     return sum(1 for t in terms if t in union) / len(terms)
 
@@ -409,11 +424,13 @@ def _vision_messages(
     没有带 image_path 的命中 / 图片文件全部读不出来。
     最多带 3 张图（按命中顺序），同一张图只带一次。
     """
+    # 没有图片根目录就直接回纯文本：后面每张图都要读盘，先把无效配置挡掉
     if not image_root:
         return None
     image_parts: list[dict] = []
     # 同一页的多个块可能指向同一张图，去重后只带一次
     seen: set[str] = set()
+    # 最多带 3 张图：视觉模型按图计费，图太多还会稀释文字指令、让回答跑偏
     for h in hits[:3]:
         rel = h.get("image_path") or ""
         if not rel or rel in seen:
@@ -427,6 +444,7 @@ def _vision_messages(
         return None
     user_content: list[dict] = [{"type": "text", "text": user_text}]
     user_content.append(
+        # 这句说明必须有：不加的话模型会把图当成「用户随手发的」，回答就偏离文档内容了
         {"type": "text", "text": "附：以下图片来自检索命中的文档页，回答时结合图片内容。"}
     )
     user_content.extend(image_parts)
@@ -452,9 +470,11 @@ def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             updates["grounded"] = False
             return updates
 
+        # 把 token 上限折成「大约多少字」写进提示词：模型对 token 没概念，对「最多 N 字」有；除以 2 是 token→汉字的经验折算
         max_words = deps.settings.llm.max_tokens // 2
         system_text = ANSWER_SYSTEM.format(max_words=max_words)
         user_text = ANSWER_USER.format(context=context, question=question)
+        # 纯文本 prompt 先备好：视觉调用失败时直接用它，不用重建
         prompt = build_messages(system_text, user_text)  # 单字符串，纯文本路径用
         vision_messages = _vision_messages(
             system_text, user_text, state.get("hits", []), deps.image_root
@@ -466,12 +486,14 @@ def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                 except Exception as exc:  # noqa: BLE001
                     # 视觉调用失败（比如配的是纯文本模型）：降级回纯文本，
                     # 宁可丢图也不能丢答案
+                    # 内层只降级、不放弃：外层还留着一次机会——通常失败原因是「这个模型不支持多模态」
                     log.warning("视觉生成失败，降级纯文本: %s", exc)
                     answer = deps.chat.invoke(prompt)
             else:
                 answer = deps.chat.invoke(prompt)
         except Exception as exc:  # noqa: BLE001
             log.error("生成失败: %s", exc)
+            # 兜底文案要是人话、不带堆栈；异常同时写进 errors，接口里还能查到细节
             answer = "抱歉，生成服务暂时不可用，请稍后重试。"
             updates.setdefault("errors", []).append(f"generate: {exc}")
 
@@ -480,9 +502,12 @@ def node_generate(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             {"source": h["source"], "title": h.get("wiki_title") or h["title"],
              "chunk_id": h["chunk_id"], "score": h["score"],
              "image_path": h.get("image_path", "")}
+            # 引用只取前 5 条：和答案正文实际引用的编号范围一致，多了纯属噪声
             for h in state.get("hits", [])[:5]
         ]
         if deps.history:
+            # 历史在生成节点里写，而不是 API 层：CLI、接口、直接调用图都会记录，
+            # 不会出现「只有走 HTTP 才有上下文」这种分裂行为
             deps.history.append(state.get("session_id", "default"), question, updates["answer"])
         return updates
 
@@ -499,6 +524,7 @@ def node_verify(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         # 忘了递增 = 计数永远为 0 = 图一直在 generate/verify 之间打转（本项目踩过）。
         retries = int(state.get("generate_retry", 0))
 
+        # 用「前 12 个字里出现『未』」识别那句兜底话术：比全字符串相等宽容，文案改几个字也不会漏判
         if not answer or "未" in answer[:12]:
             updates["grounded"] = False
             updates["generate_retry"] = retries + 1
@@ -515,14 +541,17 @@ def node_verify(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                 build_messages(VERIFY_SYSTEM,
                                VERIFY_USER.format(context=context[:4000], answer=answer))
             )
+            # 模型爱在 JSON 前后加解释，先把花括号那段抠出来再解析
             match = re.search(r"\{.*\}", raw or "", re.S)
             data = json.loads(match.group(0)) if match else {}
+            # 字段缺失时默认「通过」：宁可放过一次，也不要把正常答案判成幻觉，导致无谓重生成
             updates["grounded"] = bool(data.get("grounded", True))
             if not updates["grounded"]:
                 reason = str(data.get("reason", ""))
                 updates.setdefault("warnings", []).append(f"幻觉检查未通过: {reason}")
                 updates["generate_retry"] = retries + 1
         except Exception as exc:  # noqa: BLE001
+            # 校验自己挂了就按通过处理：校验是增强环节，不能因为它失败让用户拿不到答案
             log.warning("幻觉校验失败，按通过处理: %s", exc)
             updates["grounded"] = True
         return updates

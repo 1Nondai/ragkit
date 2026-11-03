@@ -64,9 +64,9 @@ class PdfLoader:
     ) -> LoadedDocument:
         """解析整个 PDF；blocks_cache 可离线回放已解析的版面块。
 
-    用法：doc = PdfLoader(ocr=None, image_store=store).load(Path("a.pdf"))
-          doc.sections  # 文本块 + 图片块（metadata 带 modality / image_path / page）
-    """
+        用法：doc = PdfLoader(ocr=None, image_store=store).load(Path("a.pdf"))
+              doc.sections  # 文本块 + 图片块（metadata 带 modality / image_path / page）
+        """
         import pymupdf as fitz  # 惰性导入（2.x 起官方名是 pymupdf，fitz 别名已弃用）
 
         path = Path(path)
@@ -75,8 +75,10 @@ class PdfLoader:
         try:
             for i, page in enumerate(doc):
                 page_no = i + 1
+                # 先查缓存：有已解析结果就直接回放，不重复烧 GPU 时间（也方便离线复测）
                 blocks = (blocks_cache or {}).get(page_no)
                 png: bytes | None = None
+                # 只有「没缓存 + 配了 OCR」才渲染：渲染整页图是 CPU 大头，没 OCR 时纯属浪费
                 if blocks is None and self.ocr is not None:
                     png = self._render(page)
                     blocks = self.ocr.parse_page(png, page_no)
@@ -85,6 +87,7 @@ class PdfLoader:
                     # 默认参数绑定是为了把值钉死，防循环变量晚绑定（B023）
                     renderer: Callable[[], bytes]
                     if png is None:
+                        # 默认参数把当前 page 钉死：闭包晚绑定会让所有页都拿到最后一次循环的 page（ruff B023）
                         renderer = lambda p=page: self._render(p)  # noqa: E731
                     else:
                         renderer = lambda _png=png: _png  # noqa: E731
@@ -98,6 +101,8 @@ class PdfLoader:
                 if section is not None:
                     sections.append(section)
         finally:
+            # 放在 finally 里：解析中途抛异常也要关文档，否则 Windows 上句柄不释放，
+            # 下次覆盖同名 PDF 会直接 PermissionError
             doc.close()
         return LoadedDocument(
             source=str(path), filename=path.name, filetype="pdf", sections=sections
@@ -110,6 +115,8 @@ class PdfLoader:
         # 惰性导入：没装 PyMuPDF 也能 import 本模块，只有真解析 PDF 时才要求
         import pymupdf as fitz
 
+        # PDF 坐标系以 72dpi 为单位，所以缩放系数 = 目标 dpi / 72；
+        # 渲染出来的这张图同时也是裁图的画布，OCR 的 bbox 就是它的像素坐标
         pix = page.get_pixmap(matrix=fitz.Matrix(self.dpi / 72, self.dpi / 72))
         return pix.tobytes("png")
 
@@ -127,6 +134,7 @@ class PdfLoader:
             x2 = max(0.0, min(x2, image.width))
             y1 = max(0.0, min(y1, image.height))
             y2 = max(0.0, min(y2, image.height))
+            # 小于 4 像素当噪声：版面模型经常输出细线框，裁出来就是一条黑边，肉眼和检索都没意义
             if x2 - x1 < 4 or y2 - y1 < 4:  # 太小 = 噪声块
                 return None
             buf = io.BytesIO()

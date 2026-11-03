@@ -21,6 +21,8 @@ from pathlib import Path
 
 log = logging.getLogger("ragkit.multimodal.image_store")
 
+# 8MB 是视觉模型请求体的现实上限（超了服务端返回 413 或直接断开）；
+# 与其发出去被拒，不如本地就判掉
 MAX_DATA_URL_BYTES = 8 * 1024 * 1024  # data URL 上限 8MB，超过直接不给图
 
 
@@ -38,6 +40,7 @@ def image_data_url(abs_path: Path, max_bytes: int = MAX_DATA_URL_BYTES) -> str |
         data = path.read_bytes()
     except OSError:
         return None
+    # 去掉前导点才能拼进 data:image/<mime>；空后缀按 png 处理（裁图时可能没带后缀）
     suffix = path.suffix.lower().lstrip(".")
     mime = "png" if suffix in ("", "png") else ("jpeg" if suffix in ("jpg", "jpeg") else suffix)
     return f"data:image/{mime};base64," + base64.b64encode(data).decode("ascii")
@@ -65,9 +68,11 @@ class ImageStore:
         """
         if not suffix.startswith("."):
             suffix = "." + suffix
+        # 用 md5 不用 sha256：这里只做内容去重、不做安全校验，md5 更快，图片量级下碰撞概率可忽略
         md5 = hashlib.md5(image_bytes).hexdigest()
         rel_path = f"{self.subdir}/{md5}{suffix}"
         target = self.root / rel_path
+        # 已存在就直接返回、不重写：这就是幂等的全部实现，也是「重跑入库不翻倍」的原因
         if target.exists():
             return StoredImage(rel_path=rel_path, md5=md5, is_new=False)
 

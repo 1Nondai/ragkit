@@ -70,6 +70,7 @@ class LlmCaptioner:
         data_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
         text = CAPTION_PROMPT
         if context:
+            # 只带 200 字上下文：整段正文会把图片本身的信息淹掉，模型会开始复述文字而不是描述图
             text += f"\n图片周边上下文：{context[:200]}"
         return [
             {
@@ -91,6 +92,7 @@ class LlmCaptioner:
                 json={
                     "model": self.model,
                     "messages": self._build_messages(image_bytes, context),
+                    # 描述要稳定：同一张图两次描述差太多，检索结果就会飘
                     "temperature": 0.1,
                     "max_tokens": 256,
                 },
@@ -102,9 +104,11 @@ class LlmCaptioner:
         except Exception as exc:  # noqa: BLE001 —— 描述失败不能中断入库
             log.warning("图片描述失败，回退空描述: %s", exc)
             return ""
+        # 把换行压平：多行描述拼进 chunk 会破坏段落结构，还会虚增块长度
         text = re.sub(r"\s+", " ", str(content or "")).strip()
         if len(text) > self.max_chars:
             log.info("描述超长截断: %d -> %d 字", len(text), self.max_chars)
+            # 硬截断到上限：超长描述会挤占同一块里的其他内容，200 字对检索已经够用
             text = text[: self.max_chars]
         return text
 

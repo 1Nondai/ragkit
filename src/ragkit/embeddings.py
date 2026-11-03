@@ -66,6 +66,7 @@ class HashingEmbedding:
 
     def __init__(self, dim: int = 256) -> None:
         if dim <= 0:
+            # 早失败：dim=0 要到建 Milvus 集合时才炸，报错信息完全指不回这里
             raise ValueError("dim 必须为正整数")
         self._dim = dim
 
@@ -83,7 +84,9 @@ class HashingEmbedding:
             tokens.append(tok)
         # 中文：单字 + 相邻双字（双字保留部分词序）
         for run in re.findall(r"[\u4e00-\u9fff]+", lowered):
+            # 中文单字全切：保证"只查一个汉字"（比如"池"）也能命中
             tokens.extend(run)
+            # 再补相邻双字：单字丢词序，双字能区分"中国银行"和"银行中国"
             tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
         return tokens
 
@@ -96,10 +99,13 @@ class HashingEmbedding:
             # 用 blake2b 取前 8 字节做索引，比内置 hash() 更稳定（不受 PYTHONHASHSEED 影响）
             digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
             idx = int.from_bytes(digest, "big") % self._dim
+            # 符号哈希（signed hashing）：同一个 token 固定落在正端或负端。
+            # 如果一律 +1，不同 token 撞到同一维就会互相叠加放大，造成热门维度虚高
             sign = 1.0 if digest[-1] % 2 == 0 else -1.0
             vec[idx] += sign
         norm = math.sqrt(sum(v * v for v in vec))
         if norm > 0:
+            # L2 归一化后内积即余弦相似度，Milvus 用 IP 度量就能直接比
             vec = [v / norm for v in vec]
         return vec
 
@@ -120,6 +126,7 @@ class HashingEmbedding:
         vec = [0.0] * self._dim
         data = image_bytes or b""
         for i in range(self._dim):
+            # 每一维用"图片字节 + 维度序号"分别哈希：同一张图永远得到同一向量，不同图几乎必然不同
             digest = hashlib.blake2b(data + i.to_bytes(4, "big"), digest_size=8).digest()
             vec[i] = 1.0 if digest[-1] % 2 == 0 else -1.0
         norm = math.sqrt(sum(v * v for v in vec))
@@ -162,6 +169,7 @@ class OpenAICompatEmbedding:
 
     def _ensure_client(self):
         if self._client is None:
+            # 放在方法里而不是模块顶部：没装 langchain 的人也能 import 本模块、用哈希实现跑测试
             from langchain_openai import OpenAIEmbeddings  # 惰性导入
 
             kwargs = {"model": self.model}
@@ -178,7 +186,10 @@ class OpenAICompatEmbedding:
         out: list[list[float]] = []
         texts = list(texts)
         for i in range(0, len(texts), self.batch_size):
+            # 按 batch_size 分批：一次塞太多条会被服务端限流或截断，而且失败要重试整批
             out.extend(client.embed_documents(texts[i : i + self.batch_size]))
+        # 用第一次返回的真实维度纠正配置：各家"声明的维度"经常和实际不一致，
+        # 不纠正的话建集合用的维度和写入的向量对不上，Milvus 直接报 schema 错
         if out and len(out[0]) != self._dim:
             self._dim = len(out[0])
         return out
@@ -210,6 +221,7 @@ class DashScopeMultimodalEmbedding:
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """批量编码文档（入库用）。"""
+        # 官方接口一次只返回一条 embedding，只能逐条调；批量入库时这里就是主要耗时点
         return [self._call([{"text": t}]) for t in texts]
 
     def embed_query(self, text: str) -> list[float]:
@@ -231,8 +243,11 @@ class DashScopeMultimodalEmbedding:
         if self.api_key:
             kwargs["api_key"] = self.api_key
         resp = TextEmbedding.call(**kwargs)
+        # dashscope 不抛异常，而是把错误放进 status_code / code / message：
+        # 不自己查就会把错误响应当成向量写进库
         if resp.status_code != 200:
             raise RuntimeError(f"multimodal embedding 失败: {resp.code} {resp.message}")
+        # 只取 [0]：一次只传了一条 input。这里绝不能混传图文两条——取错下标会拿到另一个模态的向量
         vec = resp.output["embeddings"][0]["embedding"]
         return [float(v) for v in vec]
 
@@ -243,10 +258,12 @@ def build_embeddings():
 
     s = get_settings().embedding
     if s.provider == "hashing":
+        # 固定 256 维：哈希向量的维度和语义质量无关，256 足够区分，再大只是白占内存
         return HashingEmbedding(dim=256)
     if s.provider == "openai":
         from ragkit.config import get_settings as _gs
 
+        # 用集合维度而不是模型默认值：建集合按这个维度，两边不一致写入就会报 schema 错误
         dim = _gs().milvus.dense_dim
         return OpenAICompatEmbedding(
             model=s.model, base_url=s.base_url, api_key=s.api_key,

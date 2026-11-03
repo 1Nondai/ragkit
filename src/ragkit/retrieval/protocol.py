@@ -108,6 +108,8 @@ class ImageVectorStore(Protocol):
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b:
+        # 空向量直接给 0 分：文本块的图向量是零向量，硬算会得到 nan，
+        # 而 nan 参与排序会把整个候选列表的顺序搞乱
         return 0.0
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -127,6 +129,7 @@ def _bm25_like(query: str, text: str, k1: float = 1.2, b: float = 0.75) -> float
 
     q_terms = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
     # 中文按字匹配（离线近似，不做分词）
+    # 离线按单字匹配：没有分词器，单字至少不漏；代价是「中国」会命中所有含「中」或「国」的文本
     q_terms |= {ch for ch in (query or "") if "\u4e00" <= ch <= "\u9fff"}
     if not q_terms:
         return 0.0
@@ -134,6 +137,8 @@ def _bm25_like(query: str, text: str, k1: float = 1.2, b: float = 0.75) -> float
     tf = sum(lowered.count(t) for t in q_terms)
     if tf == 0:
         return 0.0
+    # 800 是拍的平均文档长度（正好等于默认 chunk_size）：离线没有语料统计只能这样近似，
+    # 所以这个分数只配用来比排序，不能当绝对质量指标
     length_norm = 1 - b + b * (len(lowered) / 800)
     return (tf * (k1 + 1)) / (tf + k1 * length_norm)
 
@@ -145,6 +150,7 @@ class InMemoryStore:
     """
 
     def __init__(self) -> None:
+        # 用 dict 而不是 list：chunk_id 天然是主键，upsert 覆盖、去重、按 id 取正文都不用额外索引
         self._chunks: dict[str, Chunk] = {}
         self._vectors: dict[str, list[float]] = {}
         self._img_vectors: dict[str, list[float]] = {}
@@ -164,12 +170,14 @@ class InMemoryStore:
     ) -> int:
         """写入块与向量；chunk_id 相同即覆盖（幂等入库的基础）。"""
         if len(chunks) != len(vectors):
+            # 长度不一致必须当场炸：错位写入会让向量和正文永久错配，而且事后完全查不出来
             raise ValueError("chunks 与 vectors 数量必须一致")
         if image_vectors is not None and len(image_vectors) != len(chunks):
             raise ValueError("image_vectors 与 chunks 数量必须一致")
         for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
             self._chunks[chunk.chunk_id] = chunk
             self._vectors[chunk.chunk_id] = list(vec)
+            # 只给带 image_path 的块存图向量：文本块没有图，存进去只是零向量白占内存
             if image_vectors is not None and chunk.metadata.get("image_path"):
                 self._img_vectors[chunk.chunk_id] = list(image_vectors[i])
         return len(chunks)
@@ -200,6 +208,7 @@ class InMemoryStore:
             if chunk is None or not self._match_filters(chunk.metadata, filters):
                 continue
             ranked.append((cid, _cosine(query_vector, vec)))
+        # 图片只有一路，不接 RRF：没有第二路可融合，余弦分数就是最终排名依据
         ranked.sort(key=lambda x: x[1], reverse=True)
         return [
             SearchHit(
@@ -219,6 +228,8 @@ class InMemoryStore:
         if not filters:
             return True
         for key, value in filters.items():
+            # 只做等值匹配（Milvus 表达式在这里也只支持等值）：
+            # 别在这儿偷偷加范围/模糊匹配，否则两套实现的行为会分叉
             if metadata.get(key) != value:
                 return False
         return True
@@ -274,6 +285,8 @@ def _rrf_fuse(
 
     # 名次从 1 开始：每个来源贡献 1/(k+rank)，两路都命中就叠加
     for rank, (cid, _score) in enumerate(dense_ranked, start=1):
+        # 两路都命中的块会把两份分数相加——这正是 RRF 的价值：
+        # 同时被语义和关键词命中的，排名会明显上浮
         fused[cid] = fused.get(cid, 0.0) + 1.0 / (rrf_k + rank)
     for rank, (cid, _score) in enumerate(sparse_ranked, start=1):
         fused[cid] = fused.get(cid, 0.0) + 1.0 / (rrf_k + rank)
@@ -287,6 +300,7 @@ def _rrf_fuse(
             metadata=dict(chunks[cid].metadata),
             dense_score=dense_scores.get(cid, 0.0),
             sparse_score=sparse_scores.get(cid, 0.0),
+            # 记录融合方式：报告里要能分清「这条分数是 RRF 出来的」还是「重排之后的」，否则调参时数字对不上
             rank_fusion="rrf",
         )
         for cid, score in ordered

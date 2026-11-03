@@ -21,9 +21,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# 只认行首的 #（前面有空格不算标题），并要求 # 后有空白：
+# 这样 "#话题" 这种标签、缩进过的代码注释都不会被误判成标题
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+# 代码围栏有两种写法（``` 和 ~~~），都要认
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
+# 白名单而不是黑名单：只有明确认识的后缀才解析，避免把 .pyc/.png 当文本读进来
 SUPPORTED_SUFFIX = {".md", ".markdown", ".txt"}
 
 
@@ -39,6 +43,8 @@ class Section:
     @property
     def title(self) -> str:
         """用 ' -> ' 连接标题路径，作为引用里显示的标题。"""
+        # 用 " -> " 而不是 "/" 或 " > "：标题本身常含斜杠（如"并发/并行"），
+        # 箭头不会和标题内容撞车，也不会在引用里被误读成路径
         return " -> ".join(self.title_path) if self.title_path else ""
 
     def is_empty(self) -> bool:
@@ -65,6 +71,8 @@ def _strip_fences(lines: Iterable[str]) -> list[str]:
     in_fence = False
     for line in lines:
         if _FENCE_RE.match(line):
+            # 用"翻转状态"而不是"找下一个围栏"：``` 在 md 里必然成对出现，逐行翻转最省事，
+            # 也不会被块内的嵌套写法骗到
             in_fence = not in_fence
             continue
         if not in_fence:
@@ -94,8 +102,11 @@ def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]
     for line in lines:
         m = _HEADING_RE.match(line)
         if m:
+            # 遇到新标题先把上一段缓冲刷出去：不刷的话，下一节的正文会被追加到上一节里
             flush()
             level = len(m.group(1))
+            # 三道处理各管一件事：先去首尾空白、再切掉尾部手写的 #（"## 标题 ##" 是合法写法），
+            # 切完可能又露出空白，所以最后还要再 strip 一次
             title = m.group(2).strip().strip("#").strip()
             # 标题栈：同级或更高级的标题要弹出栈
             while len(title_stack) >= level:
@@ -108,6 +119,8 @@ def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]
     flush()
 
     # 没有任何标题的文档：整篇作为一个 Section，标题用文件名占位
+    # 整篇没有标题（或只有代码块被过滤光）时 sections 会是空的：
+    # 这里兜底成整篇一块，否则这个文件等于没入库，而且日志里看不出来
     if not sections:
         body = "\n".join(lines).strip()
         if body:
@@ -125,6 +138,8 @@ def load_file(path: Path, *, drop_code_blocks: bool = True) -> LoadedDocument:
     if suffix not in SUPPORTED_SUFFIX:
         raise ValueError(f"暂不支持的文件类型: {suffix}（支持 {sorted(SUPPORTED_SUFFIX)}）")
 
+    # errors="ignore" 是刻意的：真实语料里混着 GBK 残留字节，
+    # 宁可丢几个乱码字符，也不要一个字让整批入库失败
     text = path.read_text(encoding="utf-8", errors="ignore")
     sections = parse_markdown(text, drop_code_blocks=drop_code_blocks) if suffix in {
         ".md", ".markdown"
@@ -158,6 +173,8 @@ def load_directory(data_dir: Path, **kwargs) -> list[LoadedDocument]:
     for path in iter_files(data_dir):
         try:
             docs.append(load_file(path, **kwargs))
+        # 宽泛捕获是设计选择：一个坏文件不能拖垮整批入库；
+        # ruff 的 BLE001（禁止裸 except）在这里显式豁免，因为降级就是需求
         except Exception as exc:  # noqa: BLE001
             log.warning("加载失败，已跳过: %s (%s)", path.name, exc)
     return docs

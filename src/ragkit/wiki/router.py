@@ -99,6 +99,8 @@ def score_page(page: WikiPage, query: str) -> float:
         return 0.0
 
     # ① 包含判断（解决短标题被稀释的数学缺陷）
+    # 包含关系直接判满分：短标题的 bigram 数量天生少（「水位线」只有 2 个），
+    # 用 Jaccard 算出来只有 0.4，永远过不了 0.6——不先修这个数学缺陷，就只能靠调低阈值掩盖
     if title in q or q in title:
         return 1.0
 
@@ -110,6 +112,7 @@ def score_page(page: WikiPage, query: str) -> float:
         if not a:
             continue
         if a in q or q in a:
+            # 别名命中给 0.95 不给 1.0：给「标题完全一致」留出余量，两者同时存在时排序才稳定
             best = max(best, 0.95)
         else:
             best = max(best, _jaccard(q, a) * 0.95)
@@ -119,6 +122,7 @@ def score_page(page: WikiPage, query: str) -> float:
     if tokens:
         body = page.body.lower()
         coverage = sum(1 for t in tokens if t in body) / len(tokens)
+        # 正文覆盖最多补到 0.7：这是弱信号，长页面靠「词全都有」不该被单独推过阈值
         best = max(best, min(0.7, coverage * 0.9))
     return round(best, 4)
 
@@ -138,6 +142,7 @@ class WikiRouter:
         self.pages = list(pages)
         self.threshold = threshold
         self.stale_days = stale_days
+        # today 可注入：测过期判定不能依赖真实时钟，否则测试过几个月自己就红了
         self.today = today or date.today().isoformat()
         self.min_coverage = min_coverage
 
@@ -146,6 +151,8 @@ class WikiRouter:
     def candidates(self, query: str) -> list[tuple[float, WikiPage]]:
         """按相关度排序的候选页（score=0 的不进候选）。"""
         scored = [(score_page(p, query), p) for p in self.pages]
+        # 0 分的页面不参与候选：不筛的话「最相关的 0 分页」也会进候选，
+        # 日志里就看不出这次其实是完全没命中
         scored = [item for item in scored if item[0] > 0]
         scored.sort(key=lambda x: x[0], reverse=True)
         return scored
@@ -159,6 +166,7 @@ class WikiRouter:
         if not (query or "").strip():
             return WikiDecision(False, reason="空查询")
         if not self.pages:
+            # 空 wiki 直接把「去跑哪个脚本」写进原因：这是部署时最常见的状况，报错里给解法
             return WikiDecision(False, reason="wiki 为空（先跑 scripts/build_wiki.py）")
 
         scored = self.candidates(query)
@@ -167,7 +175,10 @@ class WikiRouter:
 
         score, page = scored[0]
         coverage = content_coverage(page, query)
+        # 先把「被哪道门拦下」算出来并带出去：线上只能看到 hit=False 时，
+        # 根本分不清是阈值太高、覆盖不足，还是页面过期
         gate = self._gate(page, score, coverage)
+        # 未命中也要带上 gate：统计要按门分组，才知道下一步该调阈值还是该补页面
         if gate:
             return WikiDecision(False, slug=page.slug, title=page.title, score=score,
                                 gate=gate, reason=self._reason(gate, score, coverage),

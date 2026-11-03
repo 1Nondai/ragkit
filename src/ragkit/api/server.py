@@ -43,6 +43,7 @@ def get_deps():
     if "deps" not in _STATE:
         from ragkit.bootstrap import build_deps
 
+        # 装配一次、放进进程级：每个请求重建 Milvus 连接会直接把并发拖垮
         _STATE["deps"] = build_deps()
     return _STATE["deps"]
 
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
     )
     app.add_middleware(
         CORSMiddleware,
+        # 配置里用逗号分隔字符串、这里拆成列表：环境变量天生只能存字符串，这样运维写起来最省事
         allow_origins=[o.strip() for o in settings.api.cors_origins.split(",")],
         allow_methods=["*"],
         allow_headers=["*"],
@@ -91,6 +93,7 @@ def create_app() -> FastAPI:
     # check_dir=False 避免启动即崩，请求时 404。（starlette 1.x 参数名 check_dir）
     from fastapi.staticfiles import StaticFiles
 
+    # 由 data_dir 推出父目录：图片等运行期产物统一挂在 data/ 下，配置只暴露一个入口
     images_dir = settings.ingest.data_dir.parent / "images"
     # mount 把子应用挂到前缀：/images/abc.png 由 StaticFiles 直接从磁盘读出来返回
     app.mount("/images", StaticFiles(directory=str(images_dir), check_dir=False),
@@ -104,6 +107,7 @@ def create_app() -> FastAPI:
             count = deps.service.store.count()
         except Exception as exc:  # noqa: BLE001
             log.warning("统计文档数失败: %s", exc)
+            # 用 -1 表示「查不到」，不能用 0：0 是合法值（空库），混在一起会让健康检查误判
             count = -1
         return HealthResponse(
             status="ok", env=get_settings().env,

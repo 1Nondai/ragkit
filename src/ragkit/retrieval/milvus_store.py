@@ -108,10 +108,14 @@ class MilvusStore:
         if self.has_collection():
             return
 
+        # auto_id：主键交给 Milvus 生成（业务用 chunk_id 当逻辑主键，不依赖这个 int64）；
+        # enable_dynamic_field：kb 这类「有的块才有」的字段可以直写，不必为它改 schema 重建集合
         schema = client.create_schema(auto_id=True, enable_dynamic_field=True)
         schema.add_field(FIELD_ID, DataType.INT64, is_primary=True, auto_id=True)
         # enable_analyzer=True 才能启用内置分词（中文用 jieba）
         schema.add_field(
+            # max_length 给到 chunk_size 的 10 倍余量：超了 Milvus 会拒写整行，
+            # 而拒写不会告诉你具体是哪条太长
             FIELD_TEXT, DataType.VARCHAR, max_length=8000,
             enable_analyzer=True, analyzer_params={"tokenizer": "jieba"},
         )
@@ -128,6 +132,8 @@ class MilvusStore:
         schema.add_field(FIELD_DENSE, DataType.FLOAT_VECTOR, dim=dim)
         schema.add_field(FIELD_DENSE_IMG, DataType.FLOAT_VECTOR, dim=dim)
 
+        # BM25 交给服务端：写入时自动把 text 转成稀疏向量，
+        # 省掉客户端自己维护词表和 IDF 统计（那里最容易和查询端算不一致）
         schema.add_function(
             Function(
                 name="text_bm25_emb",
@@ -142,12 +148,16 @@ class MilvusStore:
             field_name=FIELD_SPARSE,
             index_type="SPARSE_INVERTED_INDEX",
             metric_type="BM25",
+            # DAAT_MAXSCORE 是为「只要 top-k」优化的算法：跳过低分文档，比全量扫描快；
+            # k1/b 与离线近似实现保持一致，避免两套打分差太远
             params={"inverted_index_algo": "DAAT_MAXSCORE", "bm25_k1": 1.2, "bm25_b": 0.75},
         )
         index_params.add_index(
             field_name=FIELD_DENSE,
             index_type="HNSW",
             metric_type=self.metric,
+            # M=16 是内存与召回的通用折中点；efConstruction=200 建索引慢一些，但只在建库时付一次，
+            # 换来回查质量更稳
             params={"M": 16, "efConstruction": 200},
         )
         index_params.add_index(
@@ -188,16 +198,20 @@ class MilvusStore:
                 {
                     FIELD_TEXT: chunk.text,
                     FIELD_DENSE: list(vec),
+                    # 文本块的图向量只能写零向量（Milvus 向量字段不允许空值）；
+                    # 靠 modality 过滤保证这些零向量不会混进图搜图结果
                     FIELD_DENSE_IMG: list(img_vec) if img_vec else [0.0] * len(vec),
                     "chunk_id": meta.get("chunk_id", ""),
                     "doc_id": meta.get("doc_id", ""),
                     "filename": str(meta.get("filename", "")),
+                    # 写入前按 schema 的 max_length 硬截断：超长会被整行拒写，一条脏数据能毁掉整批
                     "title": str(meta.get("title", ""))[:1000],
                     "category": str(meta.get("category", "content")),
                     "source": str(meta.get("source", ""))[:1000],
                     FIELD_MODALITY: str(meta.get("modality", "text")),
                     FIELD_IMAGE_PATH: str(meta.get("image_path", ""))[:500],
                     FIELD_PAGE: int(meta.get("page", 0) or 0),
+                    # 只有存在 kb 时才写这个动态字段：写空字符串会让「按 kb 过滤」把没 kb 的块和 kb='' 混成一类
                     **({"kb": str(meta["kb"])} if meta.get("kb") else {}),
                 }
             )
@@ -226,6 +240,8 @@ class MilvusStore:
         client = self.client()
         expr = self._build_expr(filters)
         # 多召回 4 倍：某条只在单路排第 6，也还有机会进融合
+        # 多召回 4 倍、且至少 20 条：top_k 很小时（比如 3）4 倍才 12 条，融合样本太少；
+        # 20 是兜底下限
         candidate_k = max(top_k * 4, 20)
         output_fields = [
             "chunk_id", "text", "filename", "title", "category", "source", "doc_id",
@@ -237,6 +253,8 @@ class MilvusStore:
             data=[list(query_vector)],
             anns_field=FIELD_DENSE,
             limit=candidate_k,
+            # ef=64 是「查询时看多少个邻居」：必须大于候选数才有意义；
+            # 它是运行时唯一的质量/延迟旋钮——调大更准也更慢
             search_params={"metric_type": self.metric, "params": {"ef": 64}},
             output_fields=output_fields,
             filter=expr,
@@ -244,6 +262,7 @@ class MilvusStore:
         )
         sparse_res = client.search(
             collection_name=self.collection_name,
+            # 稀疏路直接传原始文本：BM25 在服务端把文本分词、算权重，客户端不用自己实现分词和 TF-IDF
             data=[query_text],
             anns_field=FIELD_SPARSE,
             limit=candidate_k,
@@ -263,6 +282,7 @@ class MilvusStore:
             dense_ranked.append((cid, float(hit["distance"])))
         for hit in (sparse_res[0] if sparse_res else []):
             cid = hit["entity"].get("chunk_id")
+            # setdefault 而不是赋值：同一条在两路都命中时保留先构造的这份，省一次对象构造
             chunks_by_id.setdefault(cid, self._to_chunk(hit))
             sparse_ranked.append((cid, float(hit["distance"])))
 
@@ -281,6 +301,8 @@ class MilvusStore:
         不过滤的话它们会以 0 分混进候选。用户自定义过滤条件与之合并。
         """
         merged = dict(filters or {})
+        # 强制加 modality 过滤：文本块的 dense_img 是零向量，不过滤会以 0 分混进图搜图结果；
+        # 用 setdefault 让调用方仍可显式覆盖
         merged.setdefault(FIELD_MODALITY, "image")
         expr = self._build_expr(merged)
         client = self.client()
@@ -313,6 +335,7 @@ class MilvusStore:
                     rank_fusion="image",
                 )
             )
+        # 单路检索没有融合，所以在这里就截断；否则上层会收到 candidate_k 条（4 倍量）
         return hits[:top_k]
 
     @staticmethod
@@ -340,6 +363,7 @@ class MilvusStore:
         for key, value in filters.items():
             # 只支持等值过滤：字符串转义双引号，数字直接拼（拼接前已限定类型）
             if isinstance(value, str):
+                # 只接受等值字符串、只转义双引号：不拼任何用户可控的表达式片段，避免注入式过滤条件
                 escaped = value.replace('"', '\\"')
                 parts.append(f'{key} == "{escaped}"')
             else:
@@ -353,6 +377,7 @@ class MilvusStore:
         if not self.has_collection():
             return 0
         res = self.client().query(
+            # 空 filter 表示全量计数：count(*) 走元数据，不会把实体拉回来
             collection_name=self.collection_name, filter="", output_fields=["count(*)"]
         )
         return int(res[0]["count(*)"]) if res else 0

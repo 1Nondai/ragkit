@@ -65,10 +65,13 @@ class KeywordOverlapReranker:
         scored = []
         for hit in hits:
             overlap = len(q_terms & self._terms(hit.text)) / (len(q_terms) or 1)
+            # 只在原分上叠一个很小的加项：重排是「微调」，若把词面重合当主分，
+            # 长文档会靠堆词胜出，反而比 RRF 更差
             scored.append((hit.score + self.weight * overlap, hit))
         scored.sort(key=lambda x: x[0], reverse=True)
         out = []
         for score, hit in scored[:top_n]:
+            # 写进 metadata 而不覆盖 hit.score：出问题时要能对比「重排前 / 重排后」两个分数
             hit.metadata["rerank_score"] = round(score, 4)
             out.append(hit)
         return out
@@ -81,6 +84,7 @@ class ApiReranker:
     自建 TEI 服务时，把 HTTP 调用填进 `_call` 即可，其余逻辑不动。
     """
 
+    # 5 秒是硬上限：重排在检索链路里，它慢就等于整个问答慢，宁可降级
     def __init__(self, endpoint: str, model: str = "bge-reranker-v2-m3", timeout: float = 5.0) -> None:
         self.endpoint = endpoint
         self.model = model
@@ -109,10 +113,12 @@ class ApiReranker:
         """对候选重新排序并截断到 top_n。"""
         hits = list(hits)
         scores = self._call(query, [h.text for h in hits])
+        # 数量对不上也必须降级：错位的排序比不排序更糟（等于把 A 的分贴到 B 上）
         if scores is None or len(scores) != len(hits):
             return hits[:top_n]          # 降级：原样返回
         for hit, s in zip(hits, scores):
             hit.metadata["rerank_score"] = round(float(s), 4)
+        # 取不到重排分就退回原分：每条都有排序依据，不会因为缺字段抛 KeyError
         ordered = sorted(hits, key=lambda h: h.metadata.get("rerank_score", h.score), reverse=True)
         return ordered[:top_n]
 
@@ -125,4 +131,6 @@ def build_reranker():
     if not s.enable_rerank:
         return NoopReranker()
     # 未配置外部服务时用轻量重排，保证行为确定
+    # 没配外部服务也用轻量重排：行为确定可解释，
+    # 比「开关打开了但其实什么都没做」诚实
     return KeywordOverlapReranker()

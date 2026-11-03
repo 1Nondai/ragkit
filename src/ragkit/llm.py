@@ -49,6 +49,7 @@ class OpenAICompatChat:
         api_key: str | None = None,
         temperature: float = 0.2,
         timeout: float = 60.0,
+        # 重试 2 次够了：网络抖动通常第一次就恢复；再多会放大延迟，而且重试也可能重复计费
         max_retries: int = 2,
     ) -> None:
         self.name = model
@@ -79,6 +80,8 @@ class OpenAICompatChat:
     def invoke(self, prompt: str) -> str:
         """纯文本调用（大多数节点用这条）。"""
         resp = self._ensure().invoke(prompt)
+        # langchain 返回的是 AIMessage，各版本字段不一致：取不到 content 就退化成字符串，
+        # 避免 SDK 升级后这里直接 AttributeError
         return getattr(resp, "content", str(resp))
 
     def invoke_messages(self, messages: list[dict]) -> str:
@@ -111,6 +114,7 @@ class ExtractiveLLM:
         terms |= {
             text[i : i + 2]
             for i in range(len(text or "") - 1)
+            # 中文按双字切：单字太泛（「的」「是」到处都是），双字才有区分度
             if all("\u4e00" <= ch <= "\u9fff" for ch in text[i : i + 2])
         }
         return {t for t in terms if t.strip()}
@@ -119,11 +123,11 @@ class ExtractiveLLM:
     def _split_sentences(text: str) -> list[str]:
         import re
 
+        # lookbehind 在标点之后切：标点留在句子里，拼回答案时读着才正常
         parts = re.split(r"(?<=[。！？.!?;；\n])", text or "")
         return [p.strip() for p in parts if p and p.strip()]
 
     def invoke(self, prompt: str) -> str:
-        # prompt 里约定用 [上下文] 与 [问题] 分段（见 graph/prompts.py）
         # 提示词里用【上下文】/【问题】分段（见 graph/prompts.py），这里按同样的标记切
         """纯文本调用（大多数节点用这条）。"""
         context, question = prompt, ""
@@ -140,8 +144,11 @@ class ExtractiveLLM:
         sentences = self._split_sentences(context)
         scored = []
         for s in sentences:
+            # 跳过引用标记行（「[1] 来源: xxx」）：里面全是文档名，参与打分会把无关句子顶上来
             if s.startswith("[") and "来源" in s[:20]:
                 continue                       # 跳过引用标记行
+            # 除以「问题词数」而不是句子词数：要衡量的是问题被覆盖了多少；
+            # or 1 是防除零，问题是纯符号时 q_terms 为空
             overlap = len(q_terms & self._terms(s)) / (len(q_terms) or 1)
             scored.append((overlap, s))
         scored.sort(key=lambda x: x[0], reverse=True)
@@ -175,6 +182,8 @@ def build_chat_model():
     from ragkit.config import get_settings
 
     s = get_settings().llm
+    # 先判 key 再构造：ChatOpenAI 缺 key 时不会立刻报错，要等第一次调用才炸，
+    # 那时已经进了请求链路，错误信息也更难定位
     if not s.api_key:
         logger.warning("未配置 LLM_API_KEY，使用离线抽取模型（无生成能力）")
         return ExtractiveLLM()
@@ -186,6 +195,7 @@ def build_chat_model():
             temperature=s.temperature,
             timeout=s.timeout,
         )
+    # 初始化失败也要能跑：把「模型配错」从致命错误降级成「这次效果差一点」
     except Exception as exc:  # noqa: BLE001
         logger.warning("LLM 初始化失败，回落到离线模型: %s", exc)
         return ExtractiveLLM()
