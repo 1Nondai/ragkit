@@ -2,8 +2,8 @@
 title: 等离子体原子层沉积(PE-ALD, Plasma Enhanced Atomic Layer Deposition)
 slug: 等离子体原子层沉积(PE-ALD,-Plasma-Enhanced-Atomic-Layer-Deposition)
 type: concept
-created: 2026-10-31
-updated: 2026-10-31
+created: 2026-11-02
+updated: 2026-11-02
 confidence: medium
 contested: false
 volatile: true

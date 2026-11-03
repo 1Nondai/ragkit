@@ -2,8 +2,8 @@
 title: Why does a float vector value have a precision of 7 decimal digits in Milvus?
 slug: Why-does-a-float-vector-value-have-a-precision-of-7-decimal-
 type: concept
-created: 2026-10-31
-updated: 2026-10-31
+created: 2026-11-02
+updated: 2026-11-02
 confidence: medium
 contested: false
 volatile: false

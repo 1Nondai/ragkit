@@ -2,8 +2,8 @@
 title: Is there a limit to the total number of collections and partitions in Milvus?
 slug: Is-there-a-limit-to-the-total-number-of-collections-and-part
 type: concept
-created: 2026-10-31
-updated: 2026-10-31
+created: 2026-11-02
+updated: 2026-11-02
 confidence: medium
 contested: false
 volatile: true

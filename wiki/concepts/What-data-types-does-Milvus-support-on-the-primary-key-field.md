@@ -2,8 +2,8 @@
 title: What data types does Milvus support on the primary key field?
 slug: What-data-types-does-Milvus-support-on-the-primary-key-field
 type: concept
-created: 2026-10-31
-updated: 2026-10-31
+created: 2026-11-02
+updated: 2026-11-02
 confidence: medium
 contested: false
 volatile: true

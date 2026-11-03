@@ -2,8 +2,8 @@
 title: Why is the time in the log files different from the system time?
 slug: Why-is-the-time-in-the-log-files-different-from-the-system-t
 type: concept
-created: 2026-10-31
-updated: 2026-10-31
+created: 2026-11-02
+updated: 2026-11-02
 confidence: medium
 contested: false
 volatile: false
