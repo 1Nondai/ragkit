@@ -176,7 +176,7 @@ scripts/        demo / ingest / query / eval / serve
 tests/          15 个测试文件 / 132 条用例
 data/raw/       示例语料（7 个 md）
 data/eval/      评测集（12 条 JSONL + 3 条多模态）
-docs/           00~11 讲义
+docs/           00~12 讲义
 ```
 
 License: MIT
