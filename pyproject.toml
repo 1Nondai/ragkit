@@ -64,8 +64,7 @@ addopts = "-q"
 line-length = 100
 target-version = "py310"
 src = ["src", "tests", "scripts"]
-# legacy/ 是课程版存档，不做静态检查（它代表的是"改造前"的状态）
-extend-exclude = ["legacy", "volumes", "reports", "data"]
+extend-exclude = ["volumes", "reports", "data"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

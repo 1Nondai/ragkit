@@ -173,11 +173,10 @@ CI（`.github/workflows/ci.yml`）在 Python 3.10/3.11/3.12 上跑：
 ```text
 src/ragkit/     主包（config / embeddings / llm / ingest / retrieval / graph / eval / api / cli / bootstrap）
 scripts/        demo / ingest / query / eval / serve
-tests/          68 条单测
+tests/          15 个测试文件 / 132 条用例
 data/raw/       示例语料（7 个 md）
-data/eval/      评测集（12 条 JSONL）
-docs/           00~08 讲义
-legacy/         课程版 v0 存档（不再维护，用于对比演进）
+data/eval/      评测集（12 条 JSONL + 3 条多模态）
+docs/           00~11 讲义
 ```
 
 License: MIT
