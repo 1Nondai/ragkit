@@ -49,10 +49,11 @@ def _split_once(text: str, size: int, overlap: int) -> list[str]:
         return [text]
 
     for sep in _SEPARATORS:
+        #这里是如果切割符在文本里，就按切割符切分
         if sep in text:
             parts = text.split(sep)
             # 把分隔符拼回去（只拼非空白分隔符，避免把 \n 吃掉）
-            keep = sep.strip()
+            keep = sep.strip()  #这个时候keep是一个空字符串
             merged = [p + keep for p in parts[:-1]] + [parts[-1]] if keep else parts
             return [p for p in merged if p.strip()]
     # 没有任何分隔符：按长度滑窗
@@ -80,7 +81,7 @@ def recursive_split(text: str, size: int, overlap: int) -> list[str]:
     # 语义密度太低，embedding 基本抓不住主题
     return _merge_with_overlap(out, size, overlap)
 
-
+    #Sequence[str] 表示 pieces 是一个字符串序列，比如 list 或 tuple
 def _merge_with_overlap(pieces: Sequence[str], size: int, overlap: int) -> list[str]:
     """相邻小块合并到接近 size，并按 overlap 回带上一块的尾部。
 
@@ -99,7 +100,7 @@ def _merge_with_overlap(pieces: Sequence[str], size: int, overlap: int) -> list[
             if merged:
                 # 回带上一块的尾部 overlap 个字符：句子被切开时，下一块开头才有上文
                 tail = merged[-1][-overlap:]
-                # 如果本块开头本来就和尾巴重合（递归切分常见），再加一次就重复了
+                # startswith() 方法检查字符串是否以指定的前缀开头，如果现在这个文档的段落里有上一段尾巴，就不要重复加
                 piece = tail + piece if not piece.startswith(tail) else piece
             merged.append(piece)
     return merged

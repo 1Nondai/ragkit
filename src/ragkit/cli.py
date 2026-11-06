@@ -27,6 +27,20 @@ def ingest() -> int:
     from ragkit.bootstrap import build_ingest_pipeline
     from ragkit.config import get_settings
 
+    """
+    就是命令行参数怎么解析
+    $ ragkit-ingest --help
+    usage: ragkit-ingest [-h] [--data-dir DATA_DIR] [--recreate] [--kb KB] [--memory]
+
+    数据入库
+
+    options:
+      --data-dir DATA_DIR
+      --recreate
+      --kb KB
+      --memory
+      -h, --help         show this help message and exit
+    """
     parser = argparse.ArgumentParser(prog="ragkit-ingest", description="数据入库")
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--recreate", action="store_true")

@@ -62,11 +62,7 @@ class OcrClient(Protocol):
         """image_bytes 必须是 PNG 字节（pdf_loader 保证）。page 仅用于日志与排错。"""
         ...
 
-
-# ============================================================
 # dots.ocr（vLLM OpenAI 兼容接口）
-# ============================================================
-
 
 class DotsOcrClient:
     """调用 dots.ocr 服务。请求体形状与原项目 inference.py 保持一致。"""

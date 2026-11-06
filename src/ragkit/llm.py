@@ -26,7 +26,7 @@ class ChatModel(Protocol):
     def invoke_messages(self, messages: list[dict]) -> str: ...
 
 
-def supports_vision(chat: object) -> bool:
+def supports_vision(chat: object) -> bool:  #这个时判断chat是否支持视觉输入
     """这个 chat 实现能不能吃多模态消息（图 + 文字）。
 
     鸭子类型判定：有 invoke_messages 方法且不是离线抽取模型
@@ -60,7 +60,7 @@ class OpenAICompatChat:
         self.max_retries = max_retries
         self._client = None
 
-    def _ensure(self):
+    def _ensure(self):  #惰性初始化，只在需要时才创建客户端
         if self._client is None:
             from langchain_openai import ChatOpenAI
 
@@ -89,7 +89,7 @@ class OpenAICompatChat:
         内含 image_url 块）。生成答案时命中图片块就走这条路。
         """
         resp = self._ensure().invoke(messages)
-        return getattr(resp, "content", str(resp))
+        return getattr(resp, "content", str(resp))  # 从响应中提取 content 字段，找不到则返回响应的字符串
 
 
 class ExtractiveLLM:
@@ -106,10 +106,9 @@ class ExtractiveLLM:
         self.name = "extractive-offline"
         self.max_sentences = max_sentences
 
-    @staticmethod
+    @staticmethod   # 静态方法，不需要实例化
     def _terms(text: str) -> set:
         import re
-
         terms = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
         terms |= {
             text[i : i + 2]

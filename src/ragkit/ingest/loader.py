@@ -24,6 +24,8 @@ from pathlib import Path
 # 只认行首的 #（前面有空格不算标题），并要求 # 后有空白：
 # 这样 "#话题" 这种标签、缩进过的代码注释都不会被误判成标题
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+#                        ---------    ------
+#                          group(1)    group(2)
 # 代码围栏有两种写法（``` 和 ~~~），都要认
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
@@ -66,7 +68,7 @@ class LoadedDocument:
 
 
 def _strip_fences(lines: Iterable[str]) -> list[str]:
-    """丢掉 ``` 代码块内容：代码块会严重稀释 embedding 的语义密度。"""
+    """丢掉 ``` 代码块内容：因为代码块会严重稀释 embedding 的语义密度。"""
     out: list[str] = []
     in_fence = False
     for line in lines:
@@ -82,14 +84,15 @@ def _strip_fences(lines: Iterable[str]) -> list[str]:
 
 def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]:
     """解析 Markdown 文本为 Section 列表（维护标题栈）。"""
-    lines = text.splitlines()
+    lines = text.splitlines() # ['a', 'b']（不留空）
+    #检查文本中是否有代码块
     if drop_code_blocks:
         lines = _strip_fences(lines)
 
-    sections: list[Section] = []
-    title_stack: list[str] = []
-    buffer: list[str] = []
-    current_level = 0
+    sections: list[Section] = []    # 最终输出的 Section 列表
+    title_stack: list[str] = []       # 标题栈，维护当前标题的层级路径
+    buffer: list[str] = []            # 收集当前 Section 的正文行
+    current_level = 0                 # 当前标题的级别（1-6 级标题）
 
     def flush() -> None:
         body = "\n".join(buffer).strip()
@@ -97,14 +100,14 @@ def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]
             sections.append(
                 Section(text=body, title_path=list(title_stack), level=current_level)
             )
-        buffer.clear()
+        buffer.clear() #填完之后清空缓冲区，为下一段正文做准备
 
     for line in lines:
         m = _HEADING_RE.match(line)
         if m:
             # 遇到新标题先把上一段缓冲刷出去：不刷的话，下一节的正文会被追加到上一节里
             flush()
-            level = len(m.group(1))
+            level = len(m.group(1)) #就是计算#的个数来判断标题的层级
             # 三道处理各管一件事：先去首尾空白、再切掉尾部手写的 #（"## 标题 ##" 是合法写法），
             # 切完可能又露出空白，所以最后还要再 strip 一次
             title = m.group(2).strip().strip("#").strip()
@@ -116,7 +119,7 @@ def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]
             continue
         buffer.append(line)
 
-    flush()
+    flush() #再次刷新缓冲区，把最后一段正文也加到 sections 里
 
     # 没有任何标题的文档：整篇作为一个 Section，标题用文件名占位
     # 整篇没有标题（或只有代码块被过滤光）时 sections 会是空的：
@@ -132,20 +135,21 @@ def load_file(path: Path, *, drop_code_blocks: bool = True) -> LoadedDocument:
     """加载单个文件。未知后缀按纯文本处理。"""
     path = Path(path)
     if not path.exists():
+        #raise抛出异常
         raise FileNotFoundError(f"文件不存在: {path}")
-
+    #path.suffix.lower() 把文件后缀转换为小写，方便比较
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED_SUFFIX:
         raise ValueError(f"暂不支持的文件类型: {suffix}（支持 {sorted(SUPPORTED_SUFFIX)}）")
 
-    # errors="ignore" 是刻意的：真实语料里混着 GBK 残留字节，
-    # 宁可丢几个乱码字符，也不要一个字让整批入库失败
+    # errors="ignore" 错误策略，，就是跳过无法解码的字符，
     text = path.read_text(encoding="utf-8", errors="ignore")
     sections = parse_markdown(text, drop_code_blocks=drop_code_blocks) if suffix in {
         ".md", ".markdown"
     } else [Section(text=text.strip(), title_path=[], level=0)]
 
     for s in sections:
+        # 给每个 Section 添加元数据在metadata字段里
         s.metadata.update(
             {"source": str(path), "filename": path.name, "filetype": suffix.lstrip(".")}
         )

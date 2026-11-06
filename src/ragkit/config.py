@@ -87,9 +87,9 @@ class EmbeddingSettings(BaseSettings):
     model: str = "text-embedding-3-small"
     base_url: str | None = None
     api_key: str | None = None
-    batch_size: int = Field(default=32, ge=1)
-    normalize: bool = True
-    dim_override: int | None = Field(default=None, description="dashscope-mm 用，默认 1024")
+    batch_size: int = Field(default=32, ge=1) #一次处理的个数
+    normalize: bool = True #是否归一化向量，跟模型默认一致
+    dim_override: int | None = Field(default=None, description="dashscope-mm 词向量用，默认 1024")
 
 
 class LlmSettings(BaseSettings):
@@ -152,9 +152,9 @@ class IngestSettings(BaseSettings):
     data_dir: Path = Field(default=PROJECT_ROOT / "data" / "raw")
     chunk_size: int = Field(default=800, ge=100, le=4000)
     chunk_overlap: int = Field(default=120, ge=0, le=1000)
-    min_chunk_chars: int = Field(default=30, description="过短的块直接丢弃，避免噪声")
-    batch_size: int = Field(default=64, ge=1)
-    enable_semantic_split: bool = Field(
+    min_chsize: int = Field(default=64, ge=1)
+    enableunk_chars: int = Field(default=30, description="过短的块直接丢弃，避免噪声")
+    batch__semantic_split: bool = Field(
         default=False,
         description="是否启用语义切分（需要 embedding，成本高；默认关闭走结构+递归切分）",
     )

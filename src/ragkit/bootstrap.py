@@ -35,6 +35,7 @@ def build_store(settings: Settings | None = None, *, prefer_memory: bool = False
     为什么要自动回落：
         演示/单测环境常常没有 Milvus。宁可降级跑起来并明确告警，
         也不要在启动阶段就崩掉（但生产环境应把回落关掉——见 docs/07 的"降级开关"）。
+        prefer_memory:是否强制使用内存库
     """
     settings = settings or get_settings()
     uri = (settings.milvus.uri or "").strip()

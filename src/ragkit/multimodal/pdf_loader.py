@@ -50,7 +50,7 @@ class PdfLoader:
         *,
         image_store: ImageStore | None = None,
         captioner: Captioner | None = None,
-        dpi: int = 150,
+        dpi: int = 150, #渲染图片的 DPI分辨率越高，图片越清晰
     ) -> None:
         self.ocr = ocr
         self.image_store = image_store

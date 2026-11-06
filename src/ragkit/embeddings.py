@@ -13,7 +13,7 @@ Embedding 抽象与两种实现。
     绝不能拿它评估检索质量（用它算 recall 是自欺欺人）。
 """
 
-from __future__ import annotations
+
 
 import hashlib
 import math
@@ -36,7 +36,7 @@ class Embeddings(Protocol):
     def embed_query(self, text: str) -> list[float]: ...
 
 
-@runtime_checkable
+@runtime_checkable #允许在运行时isinstance检查是否实现了Embeddings协议的类
 class ImageEmbeddings(Protocol):
     """支持图片输入的 embedding（图搜图/图搜文用）。
 
@@ -108,7 +108,7 @@ class HashingEmbedding:
             # L2 归一化后内积即余弦相似度，Milvus 用 IP 度量就能直接比
             vec = [v / norm for v in vec]
         return vec
-
+#Sequence[str] 一个字符串序列，比如 list[str] 或 tuple[str]更加灵活
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """批量编码文档（入库用）。"""
         return [self._embed_one(t) for t in texts]

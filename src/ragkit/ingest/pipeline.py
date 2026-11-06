@@ -34,16 +34,15 @@ log = get_logger("ingest.pipeline")
 @dataclass
 class IngestStats:
     """入库统计。"""
-
-    files: int = 0
-    sections: int = 0
-    chunks: int = 0
-    written: int = 0
-    skipped_files: int = 0
-    elapsed_ms: float = 0.0
-    collection: str = ""
-    embedded_dim: int = 0
-    image_vectors: int = 0
+    files: int = 0              # 成功加载的文件数
+    sections: int = 0           # 解析出的段落数
+    chunks: int = 0             # 切分出的 chunk 数
+    written: int = 0            # 实际写入数据库的 chunk 数
+    skipped_files: int = 0      # 跳过的文件数（如 PDF 解析失败、文件类型不支持）
+    elapsed_ms: float = 0.0     # 整个入库流程耗时（毫秒）
+    collection: str = ""        # 目标集合名称
+    embedded_dim: int = 0       # 向量维度（从实际向量计算，而非配置值）
+    image_vectors: int = 0      # 图片向量数量
 
     def to_dict(self) -> dict:
         """转成可 JSON 序列化的统计（CLI / API 直接输出）。"""
@@ -71,7 +70,7 @@ class IngestPipeline:
         chunk_size: int = 800,
         chunk_overlap: int = 120,
         min_chunk_chars: int = 30,
-        batch_size: int = 32,
+        batch_size: int = 32, #最大批量大小
         kb: str | None = None,
         pdf_loader: PdfLoader | None = None,
         image_root: Path | None = None,
@@ -173,6 +172,7 @@ class IngestPipeline:
         """分批写库（批大小受 embedding/写入两端限制）。"""
         written = 0
         for i in range(0, len(chunks), self.batch_size):
+            #upsert 如果记录存在就更新，如果不存在就插入
             written += self.store.upsert(
                 list(chunks[i : i + self.batch_size]), list(vectors[i : i + self.batch_size]),
                 # 切片后再转 list：某些 store 实现会 len() 检查入参，View/生成器不可靠
@@ -189,7 +189,7 @@ class IngestPipeline:
             data_dir: 文档目录（递归扫描 .md/.txt）。
             recreate: 是否删除重建集合（换 embedding 模型时必须为 True）。
         """
-        started = time.perf_counter()
+        started = time.perf_counter() #高精度时间戳
         data_dir = Path(data_dir)
         if not data_dir.exists():
             raise FileNotFoundError(f"数据目录不存在: {data_dir}")

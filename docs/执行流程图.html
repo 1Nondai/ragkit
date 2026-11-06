@@ -1,0 +1,164 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>ragkit 执行流程图</title>
+<style>html,body{margin:0;padding:0;background:#fff;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+.wrap{padding:16px 20px 4px}h1{font-size:19px;margin:0 0 3px;color:#0f172a}
+p.sub{margin:0 0 8px;font-size:11px;color:#475569}svg{display:block}</style></head><body><div class="wrap">
+<h1>ragkit · 一次问答的执行流程（标签全是真实函数名）</h1>
+<p class="sub">RAG_PROJECT/src/ragkit：39 个 py 文件 / 6508 行 · 两路召回 + RRF + 重排 · wiki 快路径 · 两个带上限的回环 · 五条降级</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="1460" height="1406" viewBox="0 0 1460 1406">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5"
+  orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/></marker></defs>
+<rect width="1460" height="1406" fill="#ffffff"/>
+<rect x="14" y="56" width="386" height="660" rx="12" fill="none" stroke="#16a34a" stroke-width="1.4" stroke-dasharray="7,5"/>
+<text x="207" y="80" font-size="12" font-weight="700" fill="#16a34a" text-anchor="middle">入库（离线，随时可重跑）</text>
+<rect x="14" y="736" width="386" height="264" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="7,5"/>
+<text x="207" y="760" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">降级：任何一层挂了都不阻断请求</text>
+<rect x="460" y="56" width="560" height="1290" rx="12" fill="none" stroke="#2563eb" stroke-width="1.4" stroke-dasharray="7,5"/>
+<text x="474" y="80" font-size="12" font-weight="700" fill="#2563eb" text-anchor="start">①  一次问答：从 HTTP 进来到答案出去（括号里是真实函数名）</text>
+<rect x="30" y="100" width="350" height="56" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="124.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">data/raw</text>
+<text x="205.0" y="140.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">*.md / *.txt / *.pdf</text>
+<rect x="30" y="176" width="350" height="80" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="212.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">加载 + 切块</text>
+<text x="205.0" y="228.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">load_directory() / PdfLoader.load()</text>
+<text x="205.0" y="241.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">chunk_documents() → chunk_id=sha1</text>
+<rect x="30" y="276" width="350" height="74" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="309.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">图片落盘 + 描述</text>
+<text x="205.0" y="325.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">image_store.save() · captioner.describe()</text>
+<rect x="30" y="370" width="350" height="66" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="399.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">向量化</text>
+<text x="205.0" y="415.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">embed_documents() / embed_image()</text>
+<rect x="30" y="456" width="350" height="84" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="494.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">写库</text>
+<text x="205.0" y="510.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">MilvusStore.upsert()</text>
+<text x="205.0" y="523.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">dense · sparse · dense_img</text>
+<rect x="30" y="566" width="350" height="76" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6"/>
+<text x="205.0" y="600.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">编译 wiki</text>
+<text x="205.0" y="616.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">compile_pages() → manager.build()</text>
+<path d="M 205,156 L 205,176" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 205,256 L 205,276" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 205,350 L 205,370" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 205,436 L 205,456" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 205,540 L 205,566" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 380,498 L 424,498 L 424,723" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M 424,723 L 492,723" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="432" y="716" font-size="9" font-weight="600" fill="#16a34a" text-anchor="start">入库产物</text>
+<text x="432" y="730" font-size="9" font-weight="600" fill="#16a34a" text-anchor="start">供召回</text>
+<rect x="490" y="100" width="500" height="58" rx="29.0" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="740.0" y="125.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">① 请求进来</text>
+<text x="740.0" y="141.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">server.chat() → bootstrap.answer() → graph.run()</text>
+<polygon points="740.0,191.0 900.0,226 740.0,261.0 580.0,226" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="740.0" y="222" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">是图片查询？</text>
+<text x="740.0" y="238" font-size="8.4" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">query_type == &#x27;image&#x27;</text>
+<rect x="490" y="300" width="500" height="66" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="329.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">② 路由</text>
+<text x="740.0" y="345.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_route → HybridRouter.decide()</text>
+<text x="740.0" y="358.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">正则/关键词优先，没命中才调 LLM</text>
+<rect x="490" y="396" width="500" height="66" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="425.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">③ wiki 快路径</text>
+<text x="740.0" y="441.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_wiki → WikiRouter.decide()</text>
+<text x="740.0" y="454.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">四道门：分数 / 覆盖 / 置信 / 过期</text>
+<polygon points="740.0,489.0 870.0,522 740.0,555.0 610.0,522" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="740.0" y="518" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">命中？</text>
+<text x="740.0" y="534" font-size="8.4" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">score ≥ 0.6 且 coverage ≥ 0.2</text>
+<rect x="490" y="592" width="500" height="66" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="621.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">④ 查询改写</text>
+<text x="740.0" y="637.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_rewrite → 3 个变体</text>
+<text x="740.0" y="650.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">上限 max_rewrite = 2</text>
+<rect x="490" y="688" width="500" height="70" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="719.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">⑤ 两路召回 + RRF</text>
+<text x="740.0" y="735.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_retrieve → service.search_many()</text>
+<text x="740.0" y="748.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">store.search() → _rrf_fuse(k=60)</text>
+<rect x="490" y="788" width="500" height="70" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="819.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">⑥ 补候选 ×4 → 重排 → top5</text>
+<text x="740.0" y="835.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">reranker.rerank() → 阈值 → 截断</text>
+<polygon points="740.0,877.0 875.0,910 740.0,943.0 605.0,910" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="740.0" y="906" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">够用？</text>
+<text x="740.0" y="922" font-size="8.4" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_grade · 覆盖率 ≥ 0.3</text>
+<rect x="490" y="980" width="500" height="70" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="1011.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">⑦ 生成答案</text>
+<text x="740.0" y="1027.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_generate → invoke_messages()（≤3 图）</text>
+<text x="740.0" y="1040.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">视觉失败 → invoke() 纯文本</text>
+<polygon points="740.0,1069.0 875.0,1102 740.0,1135.0 605.0,1102" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+<text x="740.0" y="1098" font-size="11.5" font-weight="600" fill="#0f172a" text-anchor="middle">有据？</text>
+<text x="740.0" y="1114" font-size="8.4" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">node_verify · 幻觉校验</text>
+<rect x="490" y="1172" width="500" height="64" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="740.0" y="1200.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">⑧ 输出答案 + 引用</text>
+<text x="740.0" y="1216.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">answer / citations / timings_ms / trace</text>
+<rect x="490" y="1266" width="500" height="56" rx="28.0" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="740.0" y="1298.5" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">写回：HistoryStore.append() + wiki 草稿</text>
+<path d="M 740.0,158 L 740.0,191" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,261 L 740.0,300" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="776.0" y="284" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">否</text>
+<path d="M 740.0,366 L 740.0,396" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,462 L 740.0,489" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,555 L 740.0,592" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="776.0" y="578" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">否</text>
+<path d="M 740.0,658 L 740.0,688" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,758 L 740.0,788" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,858 L 740.0,877" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,943 L 740.0,980" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="776.0" y="966" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">是</text>
+<path d="M 740.0,1050 L 740.0,1069" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 740.0,1135 L 740.0,1172" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="776.0" y="1158" font-size="10" font-weight="600" fill="#475569" text-anchor="middle">是</text>
+<path d="M 740.0,1236 L 740.0,1266" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<path d="M 605.0,910 L 400,910 L 400,625" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M 400,625 L 492,625" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="392" y="894" font-size="9" font-weight="600" fill="#7c3aed" text-anchor="end">否 · 改写重试 ≤ 2 次</text>
+<path d="M 875.0,1102 L 995,1102 L 995,1015" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M 995,1015 L 992,1015" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="995" y="1086" font-size="9" font-weight="600" fill="#7c3aed" text-anchor="middle">否 · 重生成 ≤ 1 次</text>
+<rect x="1030" y="194" width="400" height="64" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1230.0" y="222.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">/search-image 图搜图</text>
+<text x="1230.0" y="238.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">service.search_image() → dense_img 单路</text>
+<rect x="1030" y="300" width="400" height="66" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1230.0" y="329.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">node_chitchat / node_clarify</text>
+<text x="1230.0" y="345.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">固定话术 / 引导补充，一次检索都不做</text>
+<rect x="1030" y="490" width="400" height="64" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1230.0" y="518.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">compose_answer(page)</text>
+<text x="1230.0" y="534.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">直接返回页面正文 + 出处，省 2~5 秒生成</text>
+<rect x="1030" y="600" width="400" height="66" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1230.0" y="629.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">两个上限都在 config.py</text>
+<text x="1230.0" y="645.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">RAG_GRAPH__MAX_REWRITE / MAX_GENERATE_RETRY</text>
+<rect x="1030" y="694" width="400" height="66" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1230.0" y="723.0" font-size="12" font-weight="600" fill="#0f172a" text-anchor="middle">改完能不能回归？</text>
+<text x="1230.0" y="739.0" font-size="8.6" font-weight="400" font-family="Consolas, 'Courier New', monospace" fill="#475569" text-anchor="middle">eval.run_retrieval_eval() · 13 条用例</text>
+<path d="M 900.0,226 L 1030,226" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="1230.0" y="216" font-size="9" font-weight="600" fill="#7c3aed" text-anchor="middle">是（独立接口，不进主链）</text>
+<path d="M 990,333 L 1030,333" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="1230.0" y="323" font-size="9" font-weight="600" fill="#7c3aed" text-anchor="middle">chitchat / clarify</text>
+<path d="M 870.0,522 L 1030,522" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="1230.0" y="512" font-size="9" font-weight="600" fill="#7c3aed" text-anchor="middle">是，直接结束</text>
+<rect x="1030" y="790" width="400" height="150" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+<text x="1044" y="814" font-size="11" font-weight="700" fill="#334155" text-anchor="start">Milvus 里存了什么（milvus_store.ensure_collection）</text>
+<text x="1044" y="840" font-size="9" font-weight="400" fill="#475569" text-anchor="start">· chunk_id 主键 · text · title / source / page</text>
+<text x="1044" y="862" font-size="9" font-weight="400" fill="#475569" text-anchor="start">· dense 1024 · sparse(BM25，服务端生成)</text>
+<text x="1044" y="884" font-size="9" font-weight="400" fill="#475569" text-anchor="start">· dense_img 图片向量 · modality 区分图文块</text>
+<text x="1044" y="906" font-size="9" font-weight="400" fill="#475569" text-anchor="start">· 索引 HNSW M=16 ef=200 · 稀疏倒排 DAAT</text>
+<circle cx="40" cy="784.5" r="2.6" fill="#94a3b8"/>
+<text x="52" y="788" font-size="9.8" font-weight="600" fill="#334155" text-anchor="start">连不上 Milvus</text>
+<text x="170" y="788" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">build_store 回落 InMemoryStore</text>
+<circle cx="40" cy="818.5" r="2.6" fill="#94a3b8"/>
+<text x="52" y="822" font-size="9.8" font-weight="600" fill="#334155" text-anchor="start">没有 LLM Key</text>
+<text x="170" y="822" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">build_chat_model 回落 ExtractiveLLM</text>
+<circle cx="40" cy="852.5" r="2.6" fill="#94a3b8"/>
+<text x="52" y="856" font-size="9.8" font-weight="600" fill="#334155" text-anchor="start">OCR 不可用</text>
+<text x="170" y="856" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">PdfLoader 只抽文本层</text>
+<circle cx="40" cy="886.5" r="2.6" fill="#94a3b8"/>
+<text x="52" y="890" font-size="9.8" font-weight="600" fill="#334155" text-anchor="start">视觉调用失败</text>
+<text x="170" y="890" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">node_generate 退回 invoke()</text>
+<circle cx="40" cy="920.5" r="2.6" fill="#94a3b8"/>
+<text x="52" y="924" font-size="9.8" font-weight="600" fill="#334155" text-anchor="start">wiki 未编译</text>
+<text x="170" y="924" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">node_wiki 直接放行到检索</text>
+<text x="28" y="976" font-size="9.2" font-weight="400" fill="#475569" text-anchor="start">所以不配任何 Key、不起 Milvus，也能把全链跑通——只是答案质量差。</text>
+<rect x="418" y="616" width="12" height="18" fill="#ffffff"/>
+<rect x="460" y="1326" width="860" height="58" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+<path d="M 490,1352 L 542,1352" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="550" y="1356" font-size="10" font-weight="400" fill="#475569" text-anchor="start">实线：主链</text>
+<path d="M 650,1352 L 702,1352" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="6,4" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="710" y="1356" font-size="10" font-weight="400" fill="#475569" text-anchor="start">紫虚线：快出口 / 回环</text>
+<path d="M 890,1352 L 942,1352" fill="none" stroke="#16a34a" stroke-width="1.6" marker-end="url(#a)" stroke-linejoin="round"/>
+<text x="950" y="1356" font-size="10" font-weight="400" fill="#475569" text-anchor="start">绿线：入库旁支</text>
+<text x="490" y="1378" font-size="9.5" font-weight="400" fill="#475569" text-anchor="start">菱形 = 判断 · 胶囊 = 起止 · 两个回环都有上限，到上限也照样出答案（不给无限重试）。</text>
+</svg>
+</div></body></html>
