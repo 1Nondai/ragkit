@@ -38,6 +38,23 @@ from ragkit.logging_setup import get_logger
 
 log = get_logger("graph.builder")
 
+
+def _trace_wrapped(name: str, fn, deps: Deps):
+    """把节点包一层观测 span；未启用观测时零开销直通。
+
+    只在图编译处包一次，节点函数本身对观测零感知——
+    sink 不存在或 active=False 时与不包装完全等价（一行判断的开销）。
+    """
+    sink = getattr(deps, "trace_sink", None)
+
+    def wrapper(state: dict[str, Any]):
+        if sink is None or not getattr(sink, "active", False):
+            return fn(state, deps)
+        with sink.node_span(name):
+            return fn(state, deps)
+
+    return wrapper
+
 # 顺序执行器用它表示流程结束（与 langgraph 的 END 对齐）
 # 自己定一个结束标记：SimpleRunner 复用同一批条件边函数，
 # 不定义就没法和 langgraph 的 END 共用返回值
@@ -109,15 +126,16 @@ def build_graph(deps: Deps):
     # 前一个节点写的字段会被后一个节点抹掉（典型症状：question 丢了、检索永远 0 命中）。
     graph = StateGraph(RAGState)
     # partial 先把 deps 固定住：LangGraph 只传 state，而节点签名是 (state, deps)
-    graph.add_node("route", partial(node_route, deps=deps))
-    graph.add_node("rewrite", partial(node_rewrite, deps=deps))
-    graph.add_node("retrieve", partial(node_retrieve, deps=deps))
-    graph.add_node("grade", partial(node_grade, deps=deps))
-    graph.add_node("generate", partial(node_generate, deps=deps))
-    graph.add_node("verify", partial(node_verify, deps=deps))
-    graph.add_node("wiki", partial(node_wiki, deps=deps))
-    graph.add_node("chitchat", partial(node_chitchat, deps=deps))
-    graph.add_node("clarify", partial(node_clarify, deps=deps))
+    # 每个节点外再包一层观测 span（未启用观测时包装是零开销直通）
+    graph.add_node("route", _trace_wrapped("route", node_route, deps))
+    graph.add_node("rewrite", _trace_wrapped("rewrite", node_rewrite, deps))
+    graph.add_node("retrieve", _trace_wrapped("retrieve", node_retrieve, deps))
+    graph.add_node("grade", _trace_wrapped("grade", node_grade, deps))
+    graph.add_node("generate", _trace_wrapped("generate", node_generate, deps))
+    graph.add_node("verify", _trace_wrapped("verify", node_verify, deps))
+    graph.add_node("wiki", _trace_wrapped("wiki", node_wiki, deps))
+    graph.add_node("chitchat", _trace_wrapped("chitchat", node_chitchat, deps))
+    graph.add_node("clarify", _trace_wrapped("clarify", node_clarify, deps))
 
     graph.set_entry_point("route")
     graph.add_conditional_edges(
@@ -159,6 +177,14 @@ class SimpleRunner:
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
 
+    def _step(self, name: str, fn, state: dict[str, Any]) -> dict[str, Any]:
+        """顺序执行一个节点；与 build_graph 一样在观测启用时包一层 span。"""
+        sink = getattr(self.deps, "trace_sink", None)
+        if sink is None or not getattr(sink, "active", False):
+            return fn(state, self.deps)
+        with sink.node_span(name):
+            return fn(state, self.deps)
+
     def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
         """复现同一套控制流：路由 → wiki → 改写/检索循环 → 生成/校验循环。"""
         # 先拷一份：langgraph 不会就地改原 dict，回落执行器也必须保持这个语义，
@@ -167,25 +193,25 @@ class SimpleRunner:
         max_rewrite = self.deps.settings.graph.max_rewrite
         max_retry = self.deps.settings.graph.max_generate_retry
 
-        state.update(node_route(state, self.deps))
+        state.update(self._step("route", node_route, state))
         branch = route_next(state)
         if branch == "chitchat":
-            state.update(node_chitchat(state, self.deps))
+            state.update(self._step("chitchat", node_chitchat, state))
             return state
         if branch == "clarify":
-            state.update(node_clarify(state, self.deps))
+            state.update(self._step("clarify", node_clarify, state))
             return state
 
         # wiki 直答（默认关闭；未命中直接继续原链路）
-        state.update(node_wiki(state, self.deps))
+        state.update(self._step("wiki", node_wiki, state))
         if state.get("wiki_hit"):
             return state
 
         # +1 是因为第一次检索不算「重试」：要跑 1 次首查 + max_rewrite 次改写
         for _ in range(max_rewrite + 1):
-            state.update(node_rewrite(state, self.deps))
-            state.update(node_retrieve(state, self.deps))
-            state.update(node_grade(state, self.deps))
+            state.update(self._step("rewrite", node_rewrite, state))
+            state.update(self._step("retrieve", node_retrieve, state))
+            state.update(self._step("grade", node_grade, state))
             if grade_next(state, max_rewrite) == "generate":
                 break
 
@@ -193,8 +219,8 @@ class SimpleRunner:
         # 这里用独立变量，避免两处计数互相污染
         retries = 0
         while True:
-            state.update(node_generate(state, self.deps))
-            state.update(node_verify(state, self.deps))
+            state.update(self._step("generate", node_generate, state))
+            state.update(self._step("verify", node_verify, state))
             if state.get("grounded") or retries >= max_retry:
                 break
             retries += 1
@@ -203,13 +229,30 @@ class SimpleRunner:
 
 
 def run(question: str, deps: Deps, *, session_id: str = "default",
-        kb_name: str | None = None, compiled=None) -> dict[str, Any]:
+        kb_name: str | None = None, groups: list[str] | None = None,
+        compiled=None) -> dict[str, Any]:
     """一次问答的完整入口。
 
     用法：state = run("Milvus 是什么", deps)
           state["answer"] / state["citations"] / state["timings"]
+
+    groups：调用方所属权限组，检索时按块的 acl 做前置过滤（不传 = 不过滤）。
     """
     # 允许传入已编译的图：API 里编译一次、所有请求复用，编译本身并不便宜
     app = compiled or build_graph(deps)
-    state = dict(new_state(question, session_id=session_id, kb_name=kb_name))
-    return app.invoke(state)
+    state = dict(new_state(question, session_id=session_id, kb_name=kb_name, groups=groups))
+
+    # 观测集成点（全项目仅此一处）：request_span 期间执行整张图，
+    # 节点 span 由 _trace_wrapped/_step 自动挂到根 span 下面
+    sink = getattr(deps, "trace_sink", None)
+    if sink is None or not getattr(sink, "active", False):
+        return app.invoke(state)
+
+    with sink.request_span(state):
+        try:
+            result = app.invoke(state)
+        except Exception as exc:  # noqa: BLE001 - 记录 ERROR 后原样抛出，不吞业务异常
+            sink.record_error(exc)
+            raise
+        sink.record_result(result)
+        return result

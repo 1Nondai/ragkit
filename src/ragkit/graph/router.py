@@ -62,6 +62,7 @@ class KeywordRouter:
 
     def __init__(self, kb_rules: dict[str, list[str]] | None = None) -> None:
         self.kb_rules = kb_rules or DEFAULT_KB_RULES
+        #IGNORECASE 忽略大小写，匹配更宽泛
         self._chitchat = [re.compile(p, re.IGNORECASE) for p in CHITCHAT_PATTERNS]
         self._clarify = [re.compile(p) for p in CLARIFY_PATTERNS]
 

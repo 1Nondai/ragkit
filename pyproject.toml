@@ -36,6 +36,11 @@ multimodal = [
     "pillow>=10.0",
     "rapidocr-onnxruntime>=1.3.24",
 ]
+# LLM 观测（Langfuse）。可选依赖：obs.enabled=false 或未安装时观测自动降级为无操作，
+# CI 故意不装它——用来持续验证"SDK 缺失也不影响主链路"这条降级路径。
+obs = [
+    "langfuse>=5,<6",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.5",
@@ -46,11 +51,8 @@ ragkit-ingest = "ragkit.cli:ingest"
 ragkit-query = "ragkit.cli:query"
 ragkit-eval = "ragkit.cli:eval"
 
-[tool.setuptools]
-packages = ["ragkit"]
-
-[tool.setuptools.package-dir]
-ragkit = "src/ragkit"
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.setuptools.package-data]
 ragkit = ["py.typed"]

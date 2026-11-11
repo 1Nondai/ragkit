@@ -152,11 +152,15 @@ class IngestSettings(BaseSettings):
     data_dir: Path = Field(default=PROJECT_ROOT / "data" / "raw")
     chunk_size: int = Field(default=800, ge=100, le=4000)
     chunk_overlap: int = Field(default=120, ge=0, le=1000)
-    min_chsize: int = Field(default=64, ge=1)
-    enableunk_chars: int = Field(default=30, description="过短的块直接丢弃，避免噪声")
-    batch__semantic_split: bool = Field(
+    min_chunk_chars: int = Field(default=30, description="过短的块直接丢弃，避免噪声")
+    batch_size: int = Field(default=64, ge=1)
+    enable_semantic_split: bool = Field(
         default=False,
         description="是否启用语义切分（需要 embedding，成本高；默认关闭走结构+递归切分）",
+    )
+    default_acl: str = Field(
+        default="public",
+        description="文档未声明 front-matter acl 时的默认权限组（逗号分隔多个）",
     )
 
     @field_validator("chunk_overlap")
@@ -179,6 +183,10 @@ class RetrievalSettings(BaseSettings):
     )
     score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="低于该分数的候选丢弃")
     enable_rerank: bool = Field(default=False, description="是否启用二次重排（需 rerank 服务）")
+    rerank_endpoint: str | None = Field(
+        default=None, description="外部重排服务地址；配了就用 ApiReranker，没配用轻量词面重排"
+    )
+    rerank_model: str = Field(default="bge-reranker-v2-m3", description="外部重排模型名")
     rerank_top_n: int = Field(default=5, ge=1)
     filter_category: str | None = Field(
         default=None, description="按 category 过滤；None 表示不过滤"
@@ -228,6 +236,30 @@ class WikiSettings(BaseSettings):
     writeback_score: float = Field(default=0.7, ge=0.0, le=1.0)
 
 
+class ObsSettings(BaseSettings):
+    """Langfuse 观测配置（可选，默认关闭）。
+
+    为什么要可观测：RAG 线上问题大多是"检索没捞到"或"哪一步慢"，
+    靠日志猜不如把每次请求的节点轨迹、模型调用、质量分数结构化存下来。
+    Langfuse（开源自托管）是这类 LLM 观测平台的事实标准之一。
+
+    为什么默认关：
+        与 wiki 层同一原则——观测是旁路不是主链路。没配 key 的机器必须能
+        原样启动，langfuse SDK 也不会被加载（可选依赖，删掉这个配置块
+        就等于没加过）。CI 故意不装 langfuse，持续验证降级路径。
+    """
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    enabled: bool = Field(default=False, description="总开关：False 时不加载 langfuse SDK")
+    public_key: str | None = Field(default=None, description="Langfuse 项目 public key")
+    secret_key: str | None = Field(default=None, description="Langfuse 项目 secret key")
+    host: str = Field(default="http://127.0.0.1:3000", description="Langfuse 服务地址（自托管默认 3000）")
+    environment: str = Field(default="development", description="环境标签（development/staging/production）")
+    sample_rate: float = Field(default=1.0, ge=0.0, le=1.0, description="采样率：0.1 = 只上报 10% 请求")
+    flush_on_finish: bool = Field(default=True, description="每次请求结束即 flush；批量压测时可关掉攒批")
+
+
 class ApiSettings(BaseSettings):
     """服务层配置。"""
 
@@ -261,6 +293,7 @@ class Settings(BaseSettings):
     retrieval: RetrievalSettings = RetrievalSettings()
     wiki: WikiSettings = WikiSettings()
     graph: GraphSettings = GraphSettings()
+    obs: ObsSettings = ObsSettings()
     api: ApiSettings = ApiSettings()
 
 
@@ -304,6 +337,10 @@ def redacted() -> dict:
         "wiki": {"enabled": s.wiki.enabled, "root": str(s.wiki.root),
                  "hit_threshold": s.wiki.hit_threshold,
                  "min_coverage": s.wiki.min_coverage},
+        "obs": {"enabled": s.obs.enabled, "host": s.obs.host,
+                "environment": s.obs.environment, "sample_rate": s.obs.sample_rate,
+                # 只输出「配没配」，绝不输出 key 本身（与 llm.api_key_set 同一口径）
+                "keys_set": bool(s.obs.public_key and s.obs.secret_key)},
     }
 
 

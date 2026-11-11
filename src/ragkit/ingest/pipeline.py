@@ -72,6 +72,7 @@ class IngestPipeline:
         min_chunk_chars: int = 30,
         batch_size: int = 32, #最大批量大小
         kb: str | None = None,
+        default_acl: str = "public",
         pdf_loader: PdfLoader | None = None,
         image_root: Path | None = None,
     ) -> None:
@@ -83,6 +84,8 @@ class IngestPipeline:
         self.batch_size = batch_size
         # kb 标签：多知识库隔离用（写进 metadata，检索时可按 kb 过滤）
         self.kb = kb
+        # 默认权限组：文档没写 front-matter acl 时统一打这个组（检索按组前置过滤）
+        self.default_acl = default_acl
         # 多模态 PDF 解析器；None 时只处理 md/txt（PDF 计入 skipped_files）
         self.pdf_loader = pdf_loader
         # 图片根目录：入库时读图文件算图片向量（图搜图）；None 则跳过图片向量
@@ -112,6 +115,11 @@ class IngestPipeline:
                     # 写在 section 上而不是 chunk 上：chunker 会把 section.metadata 原样透传，
                     # 一处赋值、该文档所有块都带上 kb
                     section.metadata["kb"] = self.kb
+        if self.default_acl:
+            for doc in docs:
+                for section in doc.sections:
+                    # 文档级 front-matter 已给的尊重原文档；没给的统一打默认组
+                    section.metadata.setdefault("acl", [self.default_acl])
         chunks = chunk_documents(
             docs,
             chunk_size=self.chunk_size,
@@ -162,6 +170,10 @@ class IngestPipeline:
             log.info("图片向量: %d 个", n)
         # 一张图都没成功就返回 None：让下游走「没有图向量」的分支，而不是写一堆零向量
         return (out if n else None), n
+
+    def embed_images(self, chunks: Sequence[Chunk]) -> tuple[list[list[float] | None] | None, int]:
+        """给图片块算图片向量（公开入口，增量同步也用这一份逻辑）。"""
+        return self._embed_images(chunks)
 
     def write(
         self,

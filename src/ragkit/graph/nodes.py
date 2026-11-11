@@ -65,6 +65,8 @@ class Deps:
     wiki_chunk_index: dict = field(default_factory=dict)
     # 图片根目录（data 根）：生成节点要据此把 image_path 读成 data URL 塞给视觉模型
     image_root: Path | None = None
+    # Langfuse 观测汇（可选）：None/active=False 时节点与 run() 全部零开销直通
+    trace_sink: Any = None
 
     @property
     def offline(self) -> bool:
@@ -118,20 +120,24 @@ def _timed(state: dict[str, Any], name: str):
 def node_route(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
     """路由：判断走知识库 / 闲聊 / 追问。"""
     with _timed(state, "route"):
+        # 路由未启用或无路由实例时短路：默认走 kb（安全降级）
         if not deps.settings.graph.enable_route or deps.router is None:
             return {"route": "kb", "trace": state.get("trace", [])}
 
+        # 从 state 取问题，history 取会话上下文（供路由参考）
         question = state.get("question", "")
         history = deps.history.get(state.get("session_id", "default")) if deps.history else []
         decision = deps.router.decide(question, history)
+
+        # 构建增量更新 dict；trace/timings 从 state 拿，保证下游能拿到完整链路信息
         update: dict[str, Any] = {
             "route": decision.route,
             "trace": state.get("trace", []),
             "timings": state.get("timings", {}),
         }
-        # 路由给出的 kb 只记录到 route_kb 供观测，不直接当过滤条件：
-        # 只有当调用方显式指定 kb_name 时才过滤，否则在"未给 kb 标签的存量数据"上
-        # 会把结果全部过滤掉（这是很容易踩的坑：路由以为自己很聪明，结果一条都查不到）。
+
+        # 路由命中的 kb_name 只记录到 route_kb 供观测，不当过滤条件用：
+        # 存量数据可能没有 kb 标签，直接当过滤条件会查不到任何结果（容易踩坑）
         if decision.kb_name:
             update["route_kb"] = decision.kb_name
         log.info("路由结果: %s（%s）", decision.route, decision.reason)
@@ -149,10 +155,12 @@ def node_wiki(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         页面是已校订结论，重新生成只会引入幻觉。要润色属于"写作"需求，不是"问答"需求。
     """
     with _timed(state, "wiki"):
+        # 初始化增量更新：默认 wiki_hit=False（未命中），让下游能区分"未启用"和"未命中"
         updates: dict[str, Any] = {"trace": state.get("trace", []),
                                    "timings": state.get("timings", {}),
                                    "wiki_hit": False}
         router = deps.wiki_router
+        # wiki 未启用或未注入 router 实例：安全降级，不阻断主流程
         if router is None or not getattr(deps.settings.wiki, "enabled", False):
             updates["wiki_reason"] = "wiki 层未启用"
             return updates
@@ -165,21 +173,25 @@ def node_wiki(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             updates["wiki_reason"] = f"路由异常: {exc}"
             return updates
 
+        # 统计命中率（旁路逻辑）：失败只打 debug 日志，不中断回答
         if deps.wiki_manager is not None:
             try:
                 deps.wiki_manager.record_query(decision.hit, decision.slug)
-            # 统计是旁路：失败只记 debug，既不能用 warning 刷日志，更不能中断回答
             except Exception as exc:  # noqa: BLE001 - 统计失败不影响回答
                 log.debug("wiki 命中统计写入失败: %s", exc)
 
+        # 记录路由得分和原因（供观测用）
         updates["wiki_score"] = round(float(decision.score), 4)
         updates["wiki_reason"] = decision.reason
 
+        # 未命中或无关联页面：把 gate 信息带下去，让后续节点决定是否走检索
         if not decision.hit or decision.page is None:
             updates["wiki_gate"] = decision.gate
             return updates
 
+        # 命中：直接用已编译页面的结论作答，不再走检索链路
         page = decision.page
+        # 构建引用列表：取前 5 个 source，格式 "filename#chunk_id"
         citations = [
             {"source": src.split("#")[0], "title": page.title,
              "chunk_id": src.split("#")[-1], "score": round(decision.score, 4)}
@@ -231,6 +243,7 @@ def node_rewrite(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                 log.warning("查询改写失败，使用原问题: %s", exc)
                 candidates = []
 
+        # 改写结果为空时兜底：至少用原问题查（防止模型全返回空行或异常）
         if not candidates:
             candidates = [question]
 
@@ -238,45 +251,58 @@ def node_rewrite(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
         if question not in candidates:
             candidates.insert(0, question)
 
+        # rewritten_queries：所有改写后的查询列表；effective_query：实际用于检索的第一条
         updates["rewritten_queries"] = candidates
         updates["effective_query"] = candidates[0]
+        # rewrite_count 自增：重试时 count > 0 会走规则扩展分支，换一批查询
         updates["rewrite_count"] = count + 1
         return updates
 
 
 def _rule_expand(question: str, attempt: int) -> list[str]:
     """规则式扩展（无模型时的兜底）：按标点切分 + 抽取名词性片段。"""
+    # 按中英文标点切分句子，取长度 > 3 的片段作为候选查询之一
     parts = [p.strip() for p in re.split(r"[，,。；;？?]", question) if len(p.strip()) > 3]
+    # 提取英文/数字/连词符组成的词组（如 "Python3"、"deep-learning"），最多取前 6 个
     words = re.findall(r"[A-Za-z0-9\-\.]+", question)
+    # 初始候选：原问题（始终保留）
     candidates = [question]
+    # 按标点切分的第一个有效片段
     if parts:
         candidates.append(parts[0])
+    # 英文/数字关键词组合
     if words:
         candidates.append(" ".join(words[:6]))
     # 重试时把顺序换一下，制造"不同的查询"以探索不同的召回结果
     if attempt > 0 and len(candidates) > 1:
         candidates = candidates[1:] + candidates[:1]
+    # 最多返回 3 个候选（控制检索成本）
     return candidates[:3]
 
 
 def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
     """多查询检索 + 结果合并去重。"""
     with _timed(state, "retrieve"):
+        # 从 state 取多查询列表（node_rewrite 产出）；没有就用原问题
         queries = state.get("rewritten_queries") or [state.get("question", "")]
-        seen: dict[str, dict[str, Any]] = {}
+        # 权限组前置过滤：有传才过滤（不传 = 不过滤，兼容内部调用与旧数据）
+        acl = state.get("user_groups") or None
+        seen: dict[str, dict[str, Any]] = {}  # chunk_id → item（去重用）
         hits: list[dict[str, Any]] = []
         elapsed = 0.0
 
+        # 遍历每个查询，分别检索并合并结果
         for q in queries:
-            ctx = deps.service.search(q, filters=_filters(state))
+            ctx = deps.service.search(q, filters=_filters(state), acl=acl)
             elapsed += ctx.elapsed_ms
             for hit in ctx.hits:
                 if hit.chunk_id in seen:
-                    # 同一片段被多个查询命中 → 累加分数（多查询投票）
+                    # 同一片段被多个查询命中 → 累加分数（多查询投票机制）
                     seen[hit.chunk_id]["score"] = round(
                         seen[hit.chunk_id]["score"] + hit.score, 4
                     )
                     continue
+                # 首次命中：构建 item 并加入 seen 和 hits
                 item = {
                     "chunk_id": hit.chunk_id,
                     "text": hit.text,
@@ -293,6 +319,7 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                 seen[hit.chunk_id] = item
                 hits.append(item)
 
+        # 按累加分数降序排列，取 top_k
         hits.sort(key=lambda x: x["score"], reverse=True)
         top_k = deps.settings.retrieval.top_k
         hits = hits[:top_k]
@@ -311,6 +338,7 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
                 # 只挂标题、不动结果：让引用可读（来自《索引类型》），但不影响召回排序
                 item["wiki_title"] = deps.wiki_chunk_index.get(item["chunk_id"], "")
 
+        # 拼接 context 供模型生成使用；编号从 1 开始，与 hits 顺序一致
         context = "\n\n".join(
             f"[{i}] 来源: {h['source']}{(' · ' + h['title']) if h['title'] else ''}\n{h['text']}"
             # 编号从 1 开始且与 hits 顺序一致：模型正文里写 [2] 时，前端才对应得上 citations[1]
@@ -328,7 +356,9 @@ def node_retrieve(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
 
 def _filters(state: dict[str, Any]) -> dict[str, Any] | None:
     """只有**显式指定**的 kb_name 才会变成过滤条件（见 node_route 的注释）。"""
+    # 从 state 取显式指定的 kb_name（调用方传进来的，不是路由猜的）
     kb = state.get("kb_name")
+    # 只有显式指定才过滤：这样存量数据（没 kb 标签）不会被误杀
     return {"kb": kb} if kb else None
 
 
@@ -346,6 +376,7 @@ def node_grade(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             updates["confidence"] = 0.0
             return updates
 
+        # 离线模式或禁用模型判定时：用关键词命中做确定性判定
         if deps.offline or not deps.use_llm_judge:
             # 确定性判定：看命中片段里是否出现问题的关键词
             score = _keyword_grounding(question, hits)
@@ -353,9 +384,8 @@ def node_grade(state: dict[str, Any], deps: Deps) -> dict[str, Any]:
             updates["grounded"] = score >= deps.settings.graph.min_grounded_score
             return updates
 
-        # 模型判定：只判前 3 条（成本可控）
+        # 模型判定：只判前 3 条（成本可控，top3 之外的命中几乎进不了答案）
         yes = 0
-        # 只判前 3 条：判定成本是「每条一次模型调用」，而 top3 之外的命中几乎进不了答案
         for hit in hits[:3]:
             try:
                 raw = deps.chat.invoke(
@@ -382,10 +412,12 @@ _EN_STOPWORDS = {"the", "is", "a", "an", "of", "to", "in", "for", "on", "and", "
 
 def _content_terms(text: str) -> set:
     """抽取"内容词"：英文/数字词（去停用词）+ 非虚词构成的中文双字片段。"""
+    # 抽取英文/数字词（长度 >= 2），去掉英文停用词
     terms = {
         t for t in re.findall(r"[a-z0-9]{2,}", (text or "").lower())
         if t not in _EN_STOPWORDS
     }
+    # 抽取中文双字片段：两个相邻汉字，且都不是虚词
     terms |= {
         text[i:i + 2]
         for i in range(len(text or "") - 1)

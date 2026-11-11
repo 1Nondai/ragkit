@@ -169,9 +169,8 @@ def _parse_dots_json(content: str) -> list[OcrBlock]:
     return blocks
 
 
-# ============================================================
 # RapidOCR（本地 CPU 兜底）
-# ============================================================
+
 
 
 class RapidOcrClient:

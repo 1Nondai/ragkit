@@ -175,6 +175,7 @@ class PdfLoader:
             buffer.clear()
 
         for b in blocks:
+            #OCR 返回空字符串时默认为 "Text" 所以用 or "Text" 处理空字符串
             category = b.category or "Text"
             if category in ("Title", "Section-header"):
                 flush_text()
@@ -189,6 +190,7 @@ class PdfLoader:
             elif category in TEXT_CATEGORIES:
                 if b.text.strip():
                     buffer.append(b.text.strip())
+            #表格/公式独立成 Section，不混入正文 buffer
             elif category in SPECIAL_CATEGORIES:
                 flush_text()
                 if b.text.strip():

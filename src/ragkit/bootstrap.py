@@ -12,11 +12,12 @@ from __future__ import annotations
 from ragkit.config import Settings, get_settings
 from ragkit.embeddings import Embeddings, build_embeddings
 from ragkit.graph.graph import run
-from ragkit.graph.nodes import Deps, HistoryStore
+from ragkit.graph.nodes import Deps, ExtractiveLLM, HistoryStore
 from ragkit.graph.router import HybridRouter, KeywordRouter, LlmRouter
 from ragkit.ingest.pipeline import IngestPipeline
 from ragkit.llm import build_chat_model
 from ragkit.logging_setup import get_logger
+from ragkit.obs.langfuse_sink import ObservableChat, build_trace_sink
 from ragkit.retrieval.protocol import VectorStore
 from ragkit.retrieval.service import RetrievalService
 
@@ -130,10 +131,20 @@ def build_deps(settings: Settings | None = None, *, prefer_memory: bool = False)
     store = build_store(settings, prefer_memory=prefer_memory)
     service = build_service(store, embeddings, settings)
     chat = build_chat_model()
+
+    # 观测层（可选，默认关闭）：LangfuseSink 只在 enabled+有 key 时真正初始化，
+    # 其余情况 build_trace_sink 返回 NoopSink，全链路零开销直通
+    trace_sink = build_trace_sink(settings)
+    # 离线实现（ExtractiveLLM）不包观测：一是没有可观察的真实调用，
+    # 二是 Deps.offline 靠 isinstance 判离线，包一层会破坏这个判断
+    if trace_sink.active and not isinstance(chat, ExtractiveLLM):
+        chat = ObservableChat(chat, trace_sink)
+
     deps = Deps(
         service=service, chat=chat, router=build_router(chat, settings),
         settings=settings, history=_HISTORY,
         image_root=settings.ingest.data_dir.parent,
+        trace_sink=trace_sink,
     )
     if settings.wiki.enabled:
         deps.wiki_manager, deps.wiki_router = build_wiki(settings)
@@ -210,16 +221,16 @@ def build_ingest_pipeline(embeddings: Embeddings | None = None,
         store=store, embeddings=embeddings,
         chunk_size=settings.ingest.chunk_size, chunk_overlap=settings.ingest.chunk_overlap,
         min_chunk_chars=settings.ingest.min_chunk_chars, batch_size=settings.ingest.batch_size,
-        kb=kb, pdf_loader=pdf_loader,
+        kb=kb, default_acl=settings.ingest.default_acl, pdf_loader=pdf_loader,
         image_root=settings.ingest.data_dir.parent,
     )
 
 
 def answer(question: str, deps: Deps | None = None, *, session_id: str = "default",
-           kb_name: str | None = None) -> dict:
+           kb_name: str | None = None, groups: list[str] | None = None) -> dict:
     """最简问答入口（供 API 与脚本调用）。"""
     deps = deps or build_deps()
-    state = run(question, deps, session_id=session_id, kb_name=kb_name)
+    state = run(question, deps, session_id=session_id, kb_name=kb_name, groups=groups)
     return {
         "answer": state.get("answer", ""),
         "citations": state.get("citations", []),

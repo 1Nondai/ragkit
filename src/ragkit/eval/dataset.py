@@ -34,6 +34,7 @@ class EvalCase:
     reference_answer: str = ""
     kb: str | None = None
     note: str = ""
+    category: str = "fact"    # fact / paraphrase / multi_hop / numeric / cross_doc / negative
     image_gold: bool = False  # True = 该题 gold 是图片块（top-k 里应出现 modality=image 的命中）
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +51,7 @@ class EvalCase:
             reference_answer=str(data.get("reference_answer", "") or ""),
             kb=data.get("kb"),
             note=str(data.get("note", "") or ""),
+            category=str(data.get("category", "") or "fact"),
             image_gold=bool(data.get("image_gold", False)),
         )
 

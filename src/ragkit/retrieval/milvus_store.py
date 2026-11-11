@@ -218,6 +218,23 @@ class MilvusStore:
         self.client().insert(collection_name=self.collection_name, data=rows)
         return len(rows)
 
+    def delete_by_source(self, source: str) -> int:
+        """按来源删除全部块（增量同步：文档修改/删除时先清旧块）。"""
+        if not self.has_collection():
+            return 0
+        escaped = source.replace('"', '\\"')
+        res = self.client().delete(
+            collection_name=self.collection_name, filter=f'source == "{escaped}"'
+        )
+        # MilvusClient.delete 返回 dict（含 delete_count）或 MutationResult，两种都兼容
+        count = 0
+        if isinstance(res, dict):
+            count = int(res.get("delete_count") or 0)
+        else:
+            count = int(getattr(res, "delete_count", 0) or 0)
+        logger.info("按来源删除块: source=%s 删除=%d", source, count)
+        return count
+
     # ---- 检索 ----
 
     def search(
@@ -356,11 +373,19 @@ class MilvusStore:
 
     @staticmethod
     def _build_expr(filters: dict[str, object] | None) -> str:
-        """把 dict 过滤条件拼成 Milvus 表达式（只支持等值，够用且安全）。"""
+        """把 dict 过滤条件拼成 Milvus 表达式（等值 + 集合两种，够用且安全）。"""
         if not filters:
             return ""
         parts = []
         for key, value in filters.items():
+            # 列表值 = 集合过滤（acl 权限组）：元数据命中任意一个组即放行。
+            # 与内存实现的"交集放行"语义对齐，两套实现行为不分叉
+            if isinstance(value, (list, tuple, set)):
+                escaped_items = [
+                    '"' + str(item).replace('"', '\\"') + '"' for item in value
+                ]
+                parts.append(f"json_contains_any({key}, [{', '.join(escaped_items)}])")
+                continue
             # 只支持等值过滤：字符串转义双引号，数字直接拼（拼接前已限定类型）
             if isinstance(value, str):
                 # 只接受等值字符串、只转义双引号：不拼任何用户可控的表达式片段，避免注入式过滤条件

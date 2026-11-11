@@ -109,8 +109,15 @@ class RetrievalService:
         *,
         top_k: int | None = None,
         filters: dict[str, object] | None = None,
+        acl: Sequence[str] | None = None,
     ) -> RetrievedContext:
-        """执行一次检索。"""
+        """执行一次检索。
+
+        Args:
+            acl: 调用方（用户）所属权限组。传入时作为**前置过滤**下发到向量库
+                （先过滤后算相似度），而不是召回后再筛——后筛会把 top_k 筛空，
+                且命中率在库端已经打折。
+        """
         started = time.perf_counter()
         query = (query or "").strip()
         if not query:
@@ -118,9 +125,13 @@ class RetrievalService:
             return RetrievedContext(query=query)
 
         k = top_k or self.top_k
-        filters = filters or (
-            {"category": self.filter_category} if self.filter_category else None
-        )
+        merged: dict[str, object] = dict(filters or {})
+        if self.filter_category and "category" not in merged:
+            merged["category"] = self.filter_category
+        # acl 列表值走 store 的集合过滤分支（Milvus: json_contains_any / 内存: 交集）
+        if acl:
+            merged["acl"] = list(acl)
+        filters = merged or None
 
         vector = self.embeddings.embed_query(query)
         # 先多召回 4 倍再截断：只召回 k 条的话，重排再好也只能在这 k 条里排，

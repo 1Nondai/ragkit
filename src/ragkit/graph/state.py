@@ -28,6 +28,7 @@ class RAGState(TypedDict, total=False):
     user_id: str
     kb_name: str | None              # **显式**指定知识库（会变成过滤条件）
     route_kb: str | None             # 路由自动判定的知识库（仅观测，不过滤）
+    user_groups: list[str] | None    # 调用方权限组（检索时按 acl 前置过滤）
 
     # ---- 查询处理 ----
     rewritten_queries: list[str]        # 改写/扩展后的查询列表
@@ -63,13 +64,15 @@ class RAGState(TypedDict, total=False):
 
 
 def new_state(question: str, *, session_id: str = "default", user_id: str = "anonymous",
-              kb_name: str | None = None) -> RAGState:
+              kb_name: str | None = None,
+              groups: list[str] | None = None) -> RAGState:
     """构造初始状态（不要直接写 dict 字面量，容易漏字段）。"""
     return RAGState(
         question=question,
         session_id=session_id,
         user_id=user_id,
         kb_name=kb_name,
+        user_groups=groups,
         route_kb=None,
         wiki_hit=False,
         wiki_slug=None,

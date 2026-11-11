@@ -1,4 +1,6 @@
 """
+
+from __future__ import annotations
 Embedding 抽象与两种实现。
 
 为什么要抽象：

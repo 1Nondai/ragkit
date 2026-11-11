@@ -83,6 +83,8 @@ class VectorStore(Protocol):
         sparse_weight: float = 0.4,
     ) -> list[SearchHit]: ...
 
+    def delete_by_source(self, source: str) -> int: ...
+
     def count(self) -> int: ...
 
     def drop(self) -> None: ...
@@ -186,6 +188,17 @@ class InMemoryStore:
         """库内块数量。"""
         return len(self._chunks)
 
+    def delete_by_source(self, source: str) -> int:
+        """按来源删除块（增量同步：文档修改/删除时先清旧块）。"""
+        stale = [
+            cid for cid, c in self._chunks.items() if c.metadata.get("source") == source
+        ]
+        for cid in stale:
+            self._chunks.pop(cid, None)
+            self._vectors.pop(cid, None)
+            self._img_vectors.pop(cid, None)
+        return len(stale)
+
     def drop(self) -> None:
         """清空数据。"""
         self._chunks.clear()
@@ -228,6 +241,17 @@ class InMemoryStore:
         if not filters:
             return True
         for key, value in filters.items():
+            # 列表值 = 集合过滤（acl 权限组）：元数据与请求组有交集才放行。
+            # 与 Milvus 的 json_contains_any 语义对齐，两套实现行为不分叉
+            if isinstance(value, (list, tuple, set)):
+                meta_val = metadata.get(key)
+                meta_items = (
+                    meta_val if isinstance(meta_val, (list, tuple, set))
+                    else {str(meta_val)} if meta_val is not None else set()
+                )
+                if not (set(meta_items) & set(value)):
+                    return False
+                continue
             # 只做等值匹配（Milvus 表达式在这里也只支持等值）：
             # 别在这儿偷偷加范围/模糊匹配，否则两套实现的行为会分叉
             if metadata.get(key) != value:

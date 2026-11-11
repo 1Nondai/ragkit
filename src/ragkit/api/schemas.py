@@ -19,6 +19,9 @@ class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000, description="用户问题")
     session_id: str = Field(default="default", description="会话 ID（多轮用）")
     kb_name: str | None = Field(default=None, description="指定知识库；None=自动路由")
+    groups: list[str] | None = Field(
+        default=None, description="调用方权限组；传入后只检索 acl 有交集的块（不传=不过滤）"
+    )
 
 
 class Citation(BaseModel):
@@ -55,6 +58,7 @@ class SearchRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     # ge=1, le=50：越界直接 422，不用手写 if 判断
     top_k: int | None = Field(default=None, ge=1, le=50)
+    groups: list[str] | None = Field(default=None, description="权限组（acl 前置过滤）")
 
 
 class SearchImageRequest(BaseModel):

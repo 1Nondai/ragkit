@@ -32,6 +32,9 @@ _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 # 白名单而不是黑名单：只有明确认识的后缀才解析，避免把 .pyc/.png 当文本读进来
 SUPPORTED_SUFFIX = {".md", ".markdown", ".txt"}
 
+# 文档级 front-matter（可选）：--- 包围的键值对，目前只认 acl（权限组，逗号分隔）
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
+
 
 @dataclass
 class Section:
@@ -131,6 +134,29 @@ def parse_markdown(text: str, *, drop_code_blocks: bool = True) -> list[Section]
     return sections
 
 
+def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
+    """解析文档头部的 front-matter，返回 (元数据, 去掉头部后的正文)。
+
+    格式：文件最前面一对 --- 包围的键值行，目前只认 acl：
+        ---
+        acl: public,ops
+        ---
+    不匹配就原样返回（{} , text），对普通文档零影响。
+    """
+    m = _FRONTMATTER_RE.match(text)
+    if not m:
+        return {}, text
+    meta: dict[str, str] = {}
+    for line in m.group(1).splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        if key == "acl":
+            meta["acl"] = value.strip()
+    return meta, text[m.end():]
+
+
 def load_file(path: Path, *, drop_code_blocks: bool = True) -> LoadedDocument:
     """加载单个文件。未知后缀按纯文本处理。"""
     path = Path(path)
@@ -144,15 +170,20 @@ def load_file(path: Path, *, drop_code_blocks: bool = True) -> LoadedDocument:
 
     # errors="ignore" 错误策略，，就是跳过无法解码的字符，
     text = path.read_text(encoding="utf-8", errors="ignore")
+    front, text = parse_front_matter(text)
     sections = parse_markdown(text, drop_code_blocks=drop_code_blocks) if suffix in {
         ".md", ".markdown"
     } else [Section(text=text.strip(), title_path=[], level=0)]
 
+    # front-matter 里的 acl 解析成列表，写进每个 Section（检索时按组前置过滤）
+    acl_groups = [g.strip() for g in front.get("acl", "").split(",") if g.strip()]
     for s in sections:
         # 给每个 Section 添加元数据在metadata字段里
         s.metadata.update(
             {"source": str(path), "filename": path.name, "filetype": suffix.lstrip(".")}
         )
+        if acl_groups:
+            s.metadata["acl"] = acl_groups
     return LoadedDocument(
         source=str(path), filename=path.name, filetype=suffix.lstrip("."), sections=sections
     )

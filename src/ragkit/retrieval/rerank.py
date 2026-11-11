@@ -130,6 +130,9 @@ def build_reranker():
     s = get_settings().retrieval
     if not s.enable_rerank:
         return NoopReranker()
+    # 配了外部重排服务就用 ApiReranker：精度高但依赖网络
+    if s.rerank_endpoint:
+        return ApiReranker(endpoint=s.rerank_endpoint, model=s.rerank_model)
     # 未配置外部服务时用轻量重排，保证行为确定
     # 没配外部服务也用轻量重排：行为确定可解释，
     # 比「开关打开了但其实什么都没做」诚实
