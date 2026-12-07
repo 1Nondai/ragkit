@@ -140,6 +140,7 @@ ragkit 原生支持 PDF 与图片检索，全部可降级（没有 GPU、没有 
 | `docs/10-知识库增强-LLM-Wiki层.md` | wiki 层值不值、五道质量门、阈值扫描与实测 |
 | `docs/11-代码分模块讲解.md` | **按目录树 16 章**：每个目录干什么、每个文件/函数的作用与用法（带真实签名） |
 | `docs/12-根目录三个配置文件详解.md` | pyproject / docker-compose / Dockerfile：三种格式语法 → 逐段讲 → 常见坑 → 面试口径 |
+| `docs/13-Langfuse观测层教学.md` | **可选观测层**：三层 span（请求/节点/模型调用）→ 分数与 session → Noop 降级 → dataset 实验；含 v1~v5 版本阶梯与实测输出 |
 | `docs/执行流程图.jpg` | 一次问答的完整执行路径（标签是真实函数名）：两路召回 → RRF → 重排 → 两个带上限的回环 → 五条降级 |
 
 ---
@@ -154,6 +155,7 @@ ragkit 原生支持 PDF 与图片检索，全部可降级（没有 GPU、没有 
 - 评测是**词面关键词口径**，刻意不用 LLM-as-judge（不可复现）；
 - BM25 Function 需要 Milvus **Standalone/集群**，Milvus Lite 不支持；
 - Wiki 层（可选，默认关）是**词法匹配**，对"英文语料 + 中文提问"几乎失效（实测命中率 41.7%、覆盖率 71.7%，见 `docs/10`）。
+- Langfuse 观测层（可选，默认关）是**开发期诊断工具**，不是主链路依赖：自托管六容器需 2~3 GB 内存，小机器建议接 Cloud；`user_id` 目前恒为 anonymous，`sample_rate` 已配置但未真正采样（见 `docs/13`）。
 
 ---
 
